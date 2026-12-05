@@ -9959,9 +9959,6 @@ video {
   --tw-placeholder-opacity: 1;
   color: rgb(148 163 184 / var(--tw-placeholder-opacity, 1));
 }
-.accent-\[\#0284c7\] {
-  accent-color: #0284c7;
-}
 .opacity-0 {
   opacity: 0;
 }

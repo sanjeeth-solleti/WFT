@@ -197,7 +197,7 @@ class EZToolRunner:
         case_id: str,
         staging_dir: Optional[Path] = None,
         csv_out_dir: Optional[Path] = None,
-        max_workers: int = 25,
+        max_workers: int = 32,
     ) -> None:
         self.case_id = case_id
         if staging_dir is not None and Path(staging_dir).resolve().name.lower() == "staging":
@@ -215,7 +215,7 @@ class EZToolRunner:
         self.clean_hives_dir = (self.case_dir / "clean_hives").resolve()
         self.hindsight_out_dir = (self.case_dir / "hindsight_out").resolve()
         self.log_file = get_case_log_file(case_id).resolve()
-        self.max_workers = max(1, min(32, 25 if max_workers is None else int(max_workers)))
+        self.max_workers = max(1, min(32, 32 if max_workers is None else int(max_workers)))
         self._log_lock = threading.Lock()
         self._last_log_msg: Optional[str] = None
 
@@ -288,11 +288,26 @@ class EZToolRunner:
         resolved.mkdir(parents=True, exist_ok=True)
         return resolved
 
+    @staticmethod
+    def _resolve_subprocess_timeout(timeout: Optional[int]) -> Optional[int]:
+        """Resolve effective subprocess timeout. Default None (unlimited) for 500GB+ images;
+        set WFT_TOOL_TIMEOUT_SECONDS to a positive integer to enforce a cap."""
+        raw_env = (os.environ.get("WFT_TOOL_TIMEOUT_SECONDS") or "").strip()
+        if raw_env:
+            try:
+                env_val = int(float(raw_env))
+                return env_val if env_val > 0 else None
+            except ValueError:
+                pass
+        if timeout is not None and timeout <= 0:
+            return None
+        return timeout
+
     def _execute_subprocess(
         self,
         module_name: str,
         cmd_list: List[str],
-        timeout: Optional[int] = 300,
+        timeout: Optional[int] = None,
         cwd: Optional[Path] = None,
         extra_env: Optional[Dict[str, str]] = None,
         log_to_db: bool = True,
@@ -322,6 +337,7 @@ class EZToolRunner:
             auto_cwd.mkdir(parents=True, exist_ok=True)
             run_cwd = str(auto_cwd)
 
+        eff_timeout = self._resolve_subprocess_timeout(timeout)
         start_time = time.time()
         try:
             proc = subprocess.run(
@@ -330,14 +346,14 @@ class EZToolRunner:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=timeout,
+                timeout=eff_timeout,
                 cwd=run_cwd,
                 env=env,
                 creationflags=creationflags,
             )
         except subprocess.TimeoutExpired:
             duration_ms = int((time.time() - start_time) * 1000)
-            err_msg = f"Subprocess timed out after {timeout}s: {cmd_str}"
+            err_msg = f"Subprocess timed out after {eff_timeout}s: {cmd_str}"
             print(f"[EZToolRunner][{module_name}] WARNING: {err_msg}")
             with DuckDBManager.get_lock(self.case_id):
                 log_processing_event(
@@ -874,12 +890,16 @@ class EZToolRunner:
             conn = DuckDBManager.get_connection(self.case_id, read_only=False)
             cursor = conn.cursor()
 
+            total_csv_bytes = sum(p.stat().st_size for p in valid_csvs if p.exists())
+            sample_sz = 204800 if total_csv_bytes > (32 * 1024 * 1024) else -1
+            max_line_opt = ", max_line_size=16777216"
+
             ingest_sql = f"""
             CREATE OR REPLACE TABLE "{table_name}" AS
             SELECT
                 row_number() OVER () AS _row_id,
                 *
-            FROM read_csv_auto({src_expr}{union_opt}, ignore_errors=true, sample_size=-1, all_varchar=false);
+            FROM read_csv_auto({src_expr}{union_opt}, ignore_errors=true, sample_size={sample_sz}, all_varchar=false{max_line_opt});
             """
 
             try:
@@ -894,7 +914,7 @@ class EZToolRunner:
                 SELECT
                     row_number() OVER () AS _row_id,
                     *
-                FROM read_csv_auto({src_expr}{union_opt}, ignore_errors=true, sample_size=-1, all_varchar=true);
+                FROM read_csv_auto({src_expr}{union_opt}, ignore_errors=true, sample_size={sample_sz}, all_varchar=true{max_line_opt});
                 """
                 try:
                     cursor.execute(fallback_sql)
@@ -907,7 +927,7 @@ class EZToolRunner:
                     SELECT
                         row_number() OVER () AS _row_id,
                         *
-                    FROM read_csv({src_expr}{union_opt}, delim=',', quote='"', escape='"', header=true, ignore_errors=true, null_padding=true, strict_mode=false, all_varchar=true);
+                    FROM read_csv({src_expr}{union_opt}, delim=',', quote='"', escape='"', header=true, ignore_errors=true, null_padding=true, strict_mode=false, all_varchar=true{max_line_opt});
                     """
                     try:
                         cursor.execute(explicit_csv_sql)
@@ -1446,7 +1466,7 @@ class EZToolRunner:
                                 "--cn",
                                 "false",
                             ]
-                            self._execute_subprocess("rla", cmd, timeout=300)
+                            self._execute_subprocess("rla", cmd, timeout=None)
 
                             drive_part = src_root.drive.rstrip(":\\/")
                             anchor_rel = src_root.relative_to(src_root.anchor)
@@ -1567,7 +1587,11 @@ class EZToolRunner:
         Ingests pecmd.csv -> raw_pecmd and pecmd_Timeline.csv -> raw_pecmd_timeline.
         """
         target = Path(pf_input).resolve() if pf_input else (self.staging_dir / "Prefetch").resolve()
-        if not target.exists():
+        if not target.exists() or (
+            pf_input is None
+            and target.is_dir()
+            and not any(f.is_file() and f.suffix.lower() == ".pf" for f in target.rglob("*"))
+        ):
             target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".pf" for f in target.rglob("*")):
@@ -1590,7 +1614,7 @@ class EZToolRunner:
             "-q",
         ]
 
-        self._execute_subprocess("PECmd", cmd, timeout=300)
+        self._execute_subprocess("PECmd", cmd, timeout=None)
         return self.ingest_csv_directory("pecmd", out_dir)
 
     # =========================================================================
@@ -1647,7 +1671,7 @@ class EZToolRunner:
                 "amcache.csv",
                 "--mp",
             ]
-            self._execute_subprocess("AmcacheParser", cmd, timeout=600)
+            self._execute_subprocess("AmcacheParser", cmd, timeout=None)
 
         return self.ingest_csv_directory("amcache", out_dir)
 
@@ -1702,7 +1726,7 @@ class EZToolRunner:
                 "--csvf",
                 "shimcache.csv",
             ]
-            self._execute_subprocess("AppCompatCacheParser", cmd, timeout=300)
+            self._execute_subprocess("AppCompatCacheParser", cmd, timeout=None)
 
         return self.ingest_csv_directory("shimcache", out_dir)
 
@@ -1715,9 +1739,16 @@ class EZToolRunner:
         Ingests evtx.csv -> raw_evtx.
         """
         target = Path(logs_input).resolve() if logs_input else (self.staging_dir / "Logs").resolve()
-        if not target.exists():
+        if not target.exists() or (
+            logs_input is None
+            and target.is_dir()
+            and not any(f.is_file() and f.suffix.lower() == ".evtx" for f in target.rglob("*"))
+        ):
             alt_logs = (self.staging_dir / "winevt" / "Logs").resolve()
-            target = alt_logs if alt_logs.exists() else self.staging_dir
+            if alt_logs.exists() and any(f.is_file() and f.suffix.lower() == ".evtx" for f in alt_logs.rglob("*")):
+                target = alt_logs
+            else:
+                target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".evtx" for f in target.rglob("*")):
             print("[EZToolRunner][EvtxECmd] No .evtx files found. Skipping.")
@@ -1737,7 +1768,7 @@ class EZToolRunner:
             "evtx.csv",
         ]
 
-        self._execute_subprocess("EvtxECmd", cmd, timeout=1800)
+        self._execute_subprocess("EvtxECmd", cmd, timeout=None)
         res = self.ingest_csv_directory("evtx", out_dir)
         try:
             with DuckDBManager.get_lock(self.case_id):
@@ -1756,8 +1787,11 @@ class EZToolRunner:
         Execute MFTECmd.exe on staged $MFT file.
         Ingests mft.csv -> raw_mft.
         """
-        target = Path(mft_file).resolve() if mft_file else None
-        if target is None or not target.exists():
+        targets: List[Path] = []
+        seen_digests: Set[Tuple[int, str]] = set()
+        if mft_file and Path(mft_file).exists():
+            targets.append(Path(mft_file).resolve())
+        else:
             for search_root in [
                 self.staging_dir / "$MFT",
                 self.staging_dir / "FileSystem" / "$MFT",
@@ -1765,35 +1799,48 @@ class EZToolRunner:
                 self.staging_dir / "FileSystem",
                 self.staging_dir,
             ]:
-                if search_root.is_file():
-                    target = search_root.resolve()
-                    break
-                if search_root.is_dir():
-                    for f in search_root.iterdir():
-                        if f.is_file() and f.name.lower() in ["$mft", "mft"]:
-                            target = f.resolve()
-                            break
-                if target:
+                if search_root.is_file() and search_root.stat().st_size > 0:
+                    try:
+                        dkey = _file_digest_key(search_root)
+                    except OSError:
+                        continue
+                    if dkey not in seen_digests:
+                        seen_digests.add(dkey)
+                        targets.append(search_root.resolve())
+                elif search_root.is_dir():
+                    for f in sorted(search_root.rglob("*"), key=lambda p: str(p).lower()):
+                        if f.is_file() and f.name.lower() in ("$mft", "mft") and f.stat().st_size > 0:
+                            try:
+                                dkey = _file_digest_key(f)
+                            except OSError:
+                                continue
+                            if dkey not in seen_digests:
+                                seen_digests.add(dkey)
+                                targets.append(f.resolve())
+                if targets and search_root != self.staging_dir:
                     break
 
-        if target is None or not target.exists():
+        if not targets:
             print("[EZToolRunner][MFTECmd:$MFT] $MFT file not found. Skipping.")
             return {}
 
         mftecmd_exe = self._find_ez_binary_with_fallback("MFTECmd.exe", "WFT_EZ_MFTECMD_EXE")
         out_dir = self._prepare_tool_out_dir(self.csv_out_dir / "mft")
 
-        cmd = [
-            str(mftecmd_exe),
-            "-f",
-            str(target),
-            "--csv",
-            str(out_dir),
-            "--csvf",
-            "mft.csv",
-        ]
+        for idx, target in enumerate(targets):
+            sub_out = (out_dir / f"mft_{idx:03d}").resolve() if len(targets) > 1 else out_dir
+            sub_out.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                str(mftecmd_exe),
+                "-f",
+                str(target),
+                "--csv",
+                str(sub_out),
+                "--csvf",
+                "mft.csv",
+            ]
+            self._execute_subprocess("MFTECmd_MFT", cmd, timeout=None)
 
-        self._execute_subprocess("MFTECmd_MFT", cmd, timeout=600)
         return self.ingest_csv_directory("mft", out_dir)
 
     # =========================================================================
@@ -1806,8 +1853,11 @@ class EZToolRunner:
         Execute MFTECmd.exe on staged USN Journal ($J) file.
         Ingests usnjrnl.csv -> raw_usnjrnl.
         """
-        target = Path(usn_file).resolve() if usn_file else None
-        if target is None or not target.exists():
+        targets: List[Path] = []
+        seen_digests: Set[Tuple[int, str]] = set()
+        if usn_file and Path(usn_file).exists():
+            targets.append(Path(usn_file).resolve())
+        else:
             for search_root in [
                 self.staging_dir / "$J",
                 self.staging_dir / "FileSystem" / "$J",
@@ -1815,49 +1865,77 @@ class EZToolRunner:
                 self.staging_dir / "FileSystem",
                 self.staging_dir,
             ]:
-                if search_root.is_file():
-                    target = search_root.resolve()
-                    break
-                if search_root.is_dir():
-                    for f in search_root.iterdir():
-                        if f.is_file() and ("$j" in f.name.lower() or "usnjrnl" in f.name.lower()):
-                            target = f.resolve()
-                            break
-                if target:
+                if search_root.is_file() and search_root.stat().st_size > 0:
+                    try:
+                        dkey = _file_digest_key(search_root)
+                    except OSError:
+                        continue
+                    if dkey not in seen_digests:
+                        seen_digests.add(dkey)
+                        targets.append(search_root.resolve())
+                elif search_root.is_dir():
+                    for f in sorted(search_root.rglob("*"), key=lambda p: str(p).lower()):
+                        if f.is_file() and ("$j" in f.name.lower() or "usnjrnl" in f.name.lower()) and f.stat().st_size > 0:
+                            try:
+                                dkey = _file_digest_key(f)
+                            except OSError:
+                                continue
+                            if dkey not in seen_digests:
+                                seen_digests.add(dkey)
+                                targets.append(f.resolve())
+                if targets and search_root != self.staging_dir:
                     break
 
-        if target is None or not target.exists():
+        if not targets:
             print("[EZToolRunner][MFTECmd:$J] USN journal ($J) file not found. Skipping.")
             return {}
 
-        # Safeguard against zero-filled sparse dummy $J files which cause MFTECmd to loop infinitely
-        if target.exists() and target.stat().st_size <= 16384:
-            try:
-                with open(target, "rb") as test_f:
-                    head = test_f.read(512)
-                    if head and all(b == 0 for b in head):
-                        print("[EZToolRunner][MFTECmd:$J] Sparse zero-filled $J detected. Skipping.")
-                        return {}
-            except Exception:
-                pass
+        valid_targets: List[Path] = []
+        for target in targets:
+            # Safeguard against zero-filled sparse dummy $J files which cause MFTECmd to loop infinitely
+            if target.exists() and target.stat().st_size <= 16384:
+                try:
+                    with open(target, "rb") as test_f:
+                        head = test_f.read(512)
+                        if head and all(b == 0 for b in head):
+                            print(f"[EZToolRunner][MFTECmd:$J] Sparse zero-filled $J detected ({target.name}). Skipping.")
+                            continue
+                except Exception:
+                    pass
+            valid_targets.append(target)
+
+        if not valid_targets:
+            return {}
 
         mftecmd_exe = self._find_ez_binary_with_fallback("MFTECmd.exe", "WFT_EZ_MFTECMD_EXE")
         out_dir = self._prepare_tool_out_dir(self.csv_out_dir / "usnjrnl")
 
-        cmd = [
-            str(mftecmd_exe),
-            "-f",
-            str(target),
-            "--csv",
-            str(out_dir),
-            "--csvf",
-            "usnjrnl.csv",
-        ]
+        for idx, target in enumerate(valid_targets):
+            sub_out = (out_dir / f"usn_{idx:03d}").resolve() if len(valid_targets) > 1 else out_dir
+            sub_out.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                str(mftecmd_exe),
+                "-f",
+                str(target),
+                "--csv",
+                str(sub_out),
+                "--csvf",
+                "usnjrnl.csv",
+            ]
+            # Prefer sibling $MFT in the same partition folder before falling back to explicit mft_file
+            paired_mft: Optional[Path] = None
+            for sib_name in ("$MFT", "MFT"):
+                sib = target.parent / sib_name
+                if sib.is_file() and sib.stat().st_size > 0:
+                    paired_mft = sib.resolve()
+                    break
+            if paired_mft is None and mft_file and Path(mft_file).is_file():
+                paired_mft = Path(mft_file).resolve()
+            if paired_mft is not None:
+                cmd.extend(["-m", str(paired_mft)])
 
-        if mft_file and Path(mft_file).exists():
-            cmd.extend(["-m", str(Path(mft_file).resolve())])
+            self._execute_subprocess("MFTECmd_USN", cmd, timeout=None)
 
-        self._execute_subprocess("MFTECmd_USN", cmd, timeout=600)
         return self.ingest_csv_directory("usnjrnl", out_dir)
 
     # =========================================================================
@@ -1869,9 +1947,16 @@ class EZToolRunner:
         Ingests lecmd.csv -> raw_lecmd.
         """
         target = Path(lnk_input).resolve() if lnk_input else (self.staging_dir / "LNK").resolve()
-        if not target.exists():
+        if not target.exists() or (
+            lnk_input is None
+            and target.is_dir()
+            and not any(f.is_file() and f.suffix.lower() == ".lnk" for f in target.rglob("*"))
+        ):
             alt_lnk = (self.staging_dir / "Recent").resolve()
-            target = alt_lnk if alt_lnk.exists() else self.staging_dir
+            if alt_lnk.exists() and any(f.is_file() and f.suffix.lower() == ".lnk" for f in alt_lnk.rglob("*")):
+                target = alt_lnk
+            else:
+                target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".lnk" for f in target.rglob("*")):
             print("[EZToolRunner][LECmd] No .lnk shortcut files found. Skipping.")
@@ -1893,7 +1978,7 @@ class EZToolRunner:
             "-q",
         ]
 
-        self._execute_subprocess("LECmd", cmd, timeout=300)
+        self._execute_subprocess("LECmd", cmd, timeout=None)
         return self.ingest_csv_directory("lecmd", out_dir)
 
     # =========================================================================
@@ -1922,7 +2007,7 @@ class EZToolRunner:
                     "--mp",
                     "-q",
                 ]
-                self._execute_subprocess("JLECmd", cmd, timeout=300)
+                self._execute_subprocess("JLECmd", cmd, timeout=None)
                 return self.ingest_csv_directory("jlecmd", out_dir)
             search_roots = [explicit_target]
         else:
@@ -1989,7 +2074,7 @@ class EZToolRunner:
                 "--mp",
                 "-q",
             ]
-            self._execute_subprocess("JLECmd", cmd, timeout=300)
+            self._execute_subprocess("JLECmd", cmd, timeout=None)
         finally:
             shutil.rmtree(staged_inputs, ignore_errors=True)
 
@@ -2026,7 +2111,7 @@ class EZToolRunner:
             "shellbags.csv",
         ]
 
-        self._execute_subprocess("SBECmd", cmd, timeout=300)
+        self._execute_subprocess("SBECmd", cmd, timeout=None)
         return self.ingest_csv_directory("shellbags", out_dir)
 
     # =========================================================================
@@ -2089,7 +2174,7 @@ class EZToolRunner:
             "--nl",
         ]
 
-        self._execute_subprocess("RECmd", cmd, timeout=600)
+        self._execute_subprocess("RECmd", cmd, timeout=None)
         return self.ingest_csv_directory("recmd", out_dir)
 
     # =========================================================================
@@ -2152,7 +2237,7 @@ class EZToolRunner:
         if target_software and target_software.exists():
             cmd.extend(["-r", str(target_software)])
 
-        self._execute_subprocess("SrumECmd", cmd, timeout=300)
+        self._execute_subprocess("SrumECmd", cmd, timeout=None)
         return self.ingest_csv_directory("srum", out_dir)
 
     # =========================================================================
@@ -2295,7 +2380,7 @@ class EZToolRunner:
                 "--csv",
                 str(sub_out),
             ]
-            self._execute_subprocess("WxTCmd", cmd, timeout=300)
+            self._execute_subprocess("WxTCmd", cmd, timeout=None)
 
         return self.ingest_csv_directory("wxt", out_dir)
 
@@ -2312,7 +2397,11 @@ class EZToolRunner:
         Ingests rbcmd.csv -> raw_rbcmd.
         """
         target = Path(recycle_dir).resolve() if recycle_dir else (self.staging_dir / "RecycleBin").resolve()
-        if not target.exists():
+        if not target.exists() or (
+            recycle_dir is None
+            and target.is_dir()
+            and not any(f.is_file() for f in target.rglob("*"))
+        ):
             target = self.staging_dir
 
         has_files = False
@@ -2344,7 +2433,7 @@ class EZToolRunner:
             "-q",
         ]
 
-        self._execute_subprocess("RBCmd", cmd, timeout=300)
+        self._execute_subprocess("RBCmd", cmd, timeout=None)
         res = self.ingest_csv_directory("rbcmd", out_dir)
         if not res:
             res = {"raw_rbcmd": 0}
@@ -2453,14 +2542,14 @@ class EZToolRunner:
                     shutil.copy2(db_file, flat_dest)
                     for sc in sidecars:
                         shutil.copy2(sc, staged_inputs / sc.name)
-                elif not sidecars:
-                    shutil.copy2(db_file, staged_inputs / f"db_{idx:04d}_{db_file.name}")
                 else:
-                    db_slot = staged_inputs / f"db_{idx:04d}"
-                    db_slot.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(db_file, db_slot / db_file.name)
+                    # Keep staged_inputs completely flat so SQLECmd -d never hits Access Denied on subdirectories,
+                    # while preserving SQLite WAL/SHM/journal sidecar filename pairing via shared db_{idx:04d}_ prefix.
+                    prefixed_name = f"db_{idx:04d}_{db_file.name}"
+                    shutil.copy2(db_file, staged_inputs / prefixed_name)
                     for sc in sidecars:
-                        shutil.copy2(sc, db_slot / sc.name)
+                        sc_suffix = sc.name[len(db_file.name):]
+                        shutil.copy2(sc, staged_inputs / f"{prefixed_name}{sc_suffix}")
 
             effective_maps: Optional[Path] = None
             cached_maps_dir: Optional[Path] = None
@@ -2510,7 +2599,7 @@ class EZToolRunner:
             if effective_maps and effective_maps.exists():
                 cmd.extend(["--maps", str(effective_maps)])
 
-            proc = self._execute_subprocess("SQLECmd", cmd, timeout=600)
+            proc = self._execute_subprocess("SQLECmd", cmd, timeout=None)
             if (
                 cached_maps_dir is not None
                 and effective_maps == cached_maps_dir
@@ -2528,7 +2617,7 @@ class EZToolRunner:
                                 bad_file.unlink(missing_ok=True)
                                 removed_any = True
                 if removed_any and any(cached_maps_dir.glob("*.smap")):
-                    self._execute_subprocess("SQLECmd", cmd, timeout=600)
+                    self._execute_subprocess("SQLECmd", cmd, timeout=None)
         finally:
             shutil.rmtree(staged_inputs, ignore_errors=True)
 
@@ -2597,7 +2686,7 @@ class EZToolRunner:
             "-q",
         ]
 
-        self._execute_subprocess("RecentFileCacheParser", cmd, timeout=300)
+        self._execute_subprocess("RecentFileCacheParser", cmd, timeout=None)
         return self.ingest_csv_directory("recentfilecache", out_dir)
 
     # =========================================================================
@@ -2678,7 +2767,7 @@ class EZToolRunner:
             str(out_dir),
         ]
 
-        self._execute_subprocess("SumECmd", cmd, timeout=300)
+        self._execute_subprocess("SumECmd", cmd, timeout=None)
         return self.ingest_csv_directory("sum", out_dir)
 
     # =========================================================================
@@ -2963,7 +3052,7 @@ class EZToolRunner:
     def run_hindsight(
         self,
         browsers_dir: Optional[Path] = None,
-        max_workers: int = 8,
+        max_workers: int = 32,
     ) -> Dict[str, int]:
         """
         Execute Hindsight across all staged Chromium-family profiles in parallel,
@@ -3034,10 +3123,11 @@ class EZToolRunner:
                 )
             return {"raw_hindsight": 0}
 
-        effective_workers = max(1, min(16, int(max_workers or 8), len(profiles)))
+        effective_workers = max(1, min(32, int(max_workers or 32), len(profiles)))
 
         def _process_profile(task: Tuple[int, str, str, Path]) -> List[Tuple[Any, ...]]:
             idx, browser_name, profile_label, prof_dir = task
+            prof_t0 = time.time()
             out_base = (self.hindsight_out_dir / f"hs_{idx:03d}").resolve()
             jsonl_path = Path(f"{out_base}.jsonl")
             jsonl_path.unlink(missing_ok=True)
@@ -3058,11 +3148,7 @@ class EZToolRunner:
                 sqlite_fallback_path = Path(f"{out_base}.sqlite")
                 sqlite_fallback_path.unlink(missing_ok=True)
                 use_nocache_upfront = self._profile_has_broken_chromium_cache(prof_dir)
-                active_prof_dir = (
-                    self._build_nocache_profile_dir(prof_dir, worker_tmp / "profile_nocache")
-                    if use_nocache_upfront
-                    else prof_dir
-                )
+                active_prof_dir = prof_dir
                 if mode in ("exe", "py") and hs_path is not None:
                     base_cmd = [sys.executable, str(hs_path)] if mode == "py" else [str(hs_path)]
                     extra_env: Optional[Dict[str, str]] = None
@@ -3071,66 +3157,113 @@ class EZToolRunner:
                         extra_env = {
                             "PYTHONPATH": str(hs_path.parent) + (os.pathsep + existing_pp if existing_pp else "")
                         }
-                    cmd = base_cmd + [
-                        "-i",
-                        str(active_prof_dir),
-                        "-o",
-                        str(out_base),
-                        "-f",
-                        "jsonl",
-                        "-l",
-                        str(log_path),
-                        "--temp_dir",
-                        str(worker_tmp),
-                    ]
-                    if is_legacy_muon_brave:
-                        cmd.extend(["-b", "Brave"])
+
+                    def _build_hs_cmd(
+                        input_dir: Path,
+                        fmt: str = "jsonl",
+                        nocopy: bool = True,
+                        skip_cache: bool = False,
+                    ) -> List[str]:
+                        c = base_cmd + [
+                            "-i",
+                            str(input_dir),
+                            "-o",
+                            str(out_base),
+                            "-f",
+                            fmt,
+                            "-l",
+                            str(log_path),
+                            "--temp_dir",
+                            str(worker_tmp),
+                        ]
+                        if nocopy:
+                            c.append("--nocopy")
+                        if skip_cache:
+                            c.extend(["--skip", "cache"])
+                        if is_legacy_muon_brave:
+                            c.extend(["-b", "Brave"])
+                        return c
+
+                    use_nocopy = True
+                    cmd = _build_hs_cmd(
+                        active_prof_dir,
+                        fmt="jsonl",
+                        nocopy=use_nocopy,
+                        skip_cache=use_nocache_upfront,
+                    )
 
                     # CRITICAL M1 RUNTIME CONTRACT: ALWAYS pass cwd=self.hindsight_out_dir
                     proc_hs = self._execute_subprocess(
                         f"Hindsight:{profile_label}",
                         cmd,
-                        timeout=300,
+                        timeout=None,
                         cwd=self.hindsight_out_dir,
                         extra_env=extra_env,
                         log_to_db=False,
                     )
                     hs_stderr = proc_hs.stderr or ""
+                    # Compatibility fallback if an older hindsight build does not recognize --nocopy or --skip
+                    if proc_hs.returncode != 0 and "unrecognized arguments" in hs_stderr.lower():
+                        use_nocopy = False
+                        if use_nocache_upfront:
+                            active_prof_dir = self._build_nocache_profile_dir(
+                                prof_dir, worker_tmp / "profile_nocache"
+                            )
+                        cmd = _build_hs_cmd(active_prof_dir, fmt="jsonl", nocopy=False, skip_cache=False)
+                        proc_hs = self._execute_subprocess(
+                            f"Hindsight:{profile_label}",
+                            cmd,
+                            timeout=None,
+                            cwd=self.hindsight_out_dir,
+                            extra_env=extra_env,
+                            log_to_db=False,
+                        )
+                        hs_stderr = proc_hs.stderr or ""
+
                     has_jsonl = jsonl_path.is_file() and jsonl_path.stat().st_size > 0
                     if (
                         not use_nocache_upfront
                         and (proc_hs.returncode != 0 or not has_jsonl)
                         and any(
                             tok in hs_stderr
-                            for tok in ("ccl_chromium_cache", "get_cache", "OverflowError")
+                            for tok in (
+                                "ccl_chromium_cache",
+                                "get_cache",
+                                "OverflowError",
+                                "MemoryError",
+                                "struct.error",
+                                "FileNotFoundError",
+                            )
                         )
                     ):
-                        active_prof_dir = self._build_nocache_profile_dir(
-                            prof_dir, worker_tmp / "profile_nocache"
+                        cmd_nocache = _build_hs_cmd(
+                            prof_dir, fmt="jsonl", nocopy=use_nocopy, skip_cache=True
                         )
-                        cmd_nocache = base_cmd + [
-                            "-i",
-                            str(active_prof_dir),
-                            "-o",
-                            str(out_base),
-                            "-f",
-                            "jsonl",
-                            "-l",
-                            str(log_path),
-                            "--temp_dir",
-                            str(worker_tmp),
-                        ]
-                        if is_legacy_muon_brave:
-                            cmd_nocache.extend(["-b", "Brave"])
                         proc_hs = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd_nocache,
-                            timeout=300,
+                            timeout=None,
                             cwd=self.hindsight_out_dir,
                             extra_env=extra_env,
                             log_to_db=False,
                         )
                         hs_stderr = proc_hs.stderr or ""
+                        if proc_hs.returncode != 0 and "unrecognized arguments" in hs_stderr.lower():
+                            active_prof_dir = self._build_nocache_profile_dir(
+                                prof_dir, worker_tmp / "profile_nocache"
+                            )
+                            cmd_nocache = _build_hs_cmd(
+                                active_prof_dir, fmt="jsonl", nocopy=use_nocopy, skip_cache=False
+                            )
+                            proc_hs = self._execute_subprocess(
+                                f"Hindsight:{profile_label}",
+                                cmd_nocache,
+                                timeout=None,
+                                cwd=self.hindsight_out_dir,
+                                extra_env=extra_env,
+                                log_to_db=False,
+                            )
+                            hs_stderr = proc_hs.stderr or ""
                         has_jsonl = jsonl_path.is_file() and jsonl_path.stat().st_size > 0
                         cmd = cmd_nocache
 
@@ -3139,24 +3272,16 @@ class EZToolRunner:
                     if (proc_hs.returncode != 0 or not has_jsonl) and (
                         "KeyError: 'value'" in hs_stderr or "generate_jsonl" in hs_stderr or "write_jsonl" in hs_stderr
                     ):
-                        cmd_sqlite = base_cmd + [
-                            "-i",
-                            str(active_prof_dir),
-                            "-o",
-                            str(out_base),
-                            "-f",
-                            "sqlite",
-                            "-l",
-                            str(log_path),
-                            "--temp_dir",
-                            str(worker_tmp),
-                        ]
-                        if is_legacy_muon_brave:
-                            cmd_sqlite.extend(["-b", "Brave"])
+                        cmd_sqlite = _build_hs_cmd(
+                            active_prof_dir,
+                            fmt="sqlite",
+                            nocopy=use_nocopy,
+                            skip_cache=use_nocache_upfront and active_prof_dir == prof_dir,
+                        )
                         proc_sq = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd_sqlite,
-                            timeout=300,
+                            timeout=None,
                             cwd=self.hindsight_out_dir,
                             extra_env=extra_env,
                             log_to_db=False,
@@ -3183,6 +3308,7 @@ class EZToolRunner:
                             )[:500]
                         else:
                             err_summary = hs_stderr.strip()[:1000]
+                    prof_dur_ms = int((time.time() - prof_t0) * 1000)
                     with DuckDBManager.get_lock(self.case_id):
                         log_processing_event(
                             case_id=self.case_id,
@@ -3190,11 +3316,15 @@ class EZToolRunner:
                             command_executed=cmd_str,
                             exit_code=proc_hs.returncode,
                             rows_ingested=0,
-                            duration_ms=0,
+                            duration_ms=prof_dur_ms,
                             status="SUCCESS" if proc_hs.returncode == 0 else "WARNING",
                             error_message=err_summary,
                         )
                 else:
+                    if use_nocache_upfront:
+                        active_prof_dir = self._build_nocache_profile_dir(
+                            prof_dir, worker_tmp / "profile_nocache"
+                        )
                     from pyhindsight.analysis import AnalysisSession
 
                     session = AnalysisSession()
@@ -3202,6 +3332,7 @@ class EZToolRunner:
                     session.output_name = str(out_base)
                     session.selected_output_format = "jsonl"
                     session.browser_type = "Brave" if is_legacy_muon_brave else "Chrome"
+                    session.no_copy = True
                     session.temp_dir = str(worker_tmp)
                     session.log_path = str(log_path)
                     session.run()
@@ -3211,6 +3342,21 @@ class EZToolRunner:
                         except KeyError:
                             if hasattr(session, "generate_sqlite"):
                                 session.generate_sqlite(str(sqlite_fallback_path))
+            except Exception as prof_exc:
+                prof_dur_ms = int((time.time() - prof_t0) * 1000)
+                self._log(f"Hindsight profile '{profile_label}' failed: {prof_exc}", "WARNING")
+                with DuckDBManager.get_lock(self.case_id):
+                    log_processing_event(
+                        case_id=self.case_id,
+                        module_name=f"Hindsight:{profile_label}",
+                        command_executed=str(hs_path or "pyhindsight"),
+                        exit_code=-1,
+                        rows_ingested=0,
+                        duration_ms=prof_dur_ms,
+                        status="WARNING",
+                        error_message=str(prof_exc)[:1000],
+                    )
+                return []
             finally:
                 shutil.rmtree(worker_tmp, ignore_errors=True)
 
@@ -3400,7 +3546,7 @@ class EZToolRunner:
 
     def run_all(
         self,
-        max_workers: int = 25,
+        max_workers: int = 32,
         enable_hindsight: bool = True,
         selected_artifacts: Optional[List[str]] = None,
     ) -> Dict[str, int]:
@@ -3446,7 +3592,7 @@ class EZToolRunner:
             return self.run_mftecmd_usnjrnl(mft_file=mft_cand if mft_cand.exists() else None)
 
         def _run_hindsight_task() -> Dict[str, int]:
-            hs_res = self.run_hindsight(max_workers=min(8, effective_workers))
+            hs_res = self.run_hindsight(max_workers=effective_workers)
             rows = int(hs_res.get("raw_hindsight", 0) or 0) if isinstance(hs_res, dict) else int(hs_res or 0)
             return {"raw_hindsight": rows}
 
@@ -3502,6 +3648,17 @@ class EZToolRunner:
                             )
                     except Exception as ex:
                         self._log(f"{t_name} warning: {ex}", "WARNING")
+                        with DuckDBManager.get_lock(self.case_id):
+                            log_processing_event(
+                                case_id=self.case_id,
+                                module_name=t_name,
+                                command_executed=f"EZToolRunner.{t_name}",
+                                exit_code=-1,
+                                rows_ingested=0,
+                                duration_ms=0,
+                                status="WARNING",
+                                error_message=str(ex)[:1000],
+                            )
 
         print(f"\n[EZToolRunner] run_all complete. Total tables populated: {len(all_results)}")
         for tbl, count in all_results.items():

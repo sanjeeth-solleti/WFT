@@ -1673,7 +1673,7 @@ class NativeFallbackParser(BaseParser):
         return file_rows
 
     def parse_evtx_natively(
-        self, max_events_per_file: Optional[int] = None, max_workers: int = 16
+        self, max_events_per_file: Optional[int] = None, max_workers: int = 32
     ) -> int:
         existing = self._existing_table_count("raw_evtx")
         if existing > 0:
@@ -1699,7 +1699,7 @@ class NativeFallbackParser(BaseParser):
             (ev_path, self.resolve_evidence_path(ev_path)) for ev_path in evtx_files
         ]
 
-        workers = max(1, min(32, int(max_workers or 16), len(evtx_jobs)))
+        workers = max(1, min(32, int(max_workers or 32), len(evtx_jobs)))
         records: List[Dict[str, Any]] = []
 
         if workers > 1 and len(evtx_jobs) > 1:
@@ -3944,10 +3944,10 @@ class NativeFallbackParser(BaseParser):
     # -------------------------------------------------------------------------
     def run_all(
         self,
-        max_workers: int = 16,
+        max_workers: int = 32,
         selected_artifacts: Optional[List[str]] = None,
     ) -> Dict[str, int]:
-        workers = max(1, min(32, int(max_workers or 16)))
+        workers = max(1, min(32, int(max_workers or 32)))
         sel_set = {s.strip().lower() for s in selected_artifacts if s} if selected_artifacts is not None else None
 
         reg_ids = {

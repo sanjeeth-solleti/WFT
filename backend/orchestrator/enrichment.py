@@ -456,7 +456,7 @@ class FileEnrichmentEngine:
         case_id: str,
         staging_dir: Optional[Union[str, Path]] = None,
         rules_path: Optional[Union[str, Path]] = None,
-        max_workers: int = 25,
+        max_workers: int = 32,
     ) -> None:
         self.case_id = case_id
         self.staging_dir = (
@@ -468,7 +468,7 @@ class FileEnrichmentEngine:
             Path(rules_path).resolve() if rules_path is not None else None
         )
         self.rules_path: Path = self._explicit_rules_path or DEFAULT_YARA_FILE
-        default_workers = 25
+        default_workers = 32
         raw_workers = default_workers if max_workers is None else int(max_workers)
         self.max_workers: int = max(1, min(32, raw_workers if raw_workers > 0 else default_workers))
         self._ocr_engine: Optional[Any] = None
@@ -1072,7 +1072,9 @@ class FileEnrichmentEngine:
             if scanner is None:
                 scanner = yara_x.Scanner(compiled_rules)
                 try:
-                    scanner.set_timeout(15)
+                    yara_file_timeout = int(float(os.environ.get("WFT_YARA_FILE_TIMEOUT_SECONDS", "60") or "60"))
+                    if yara_file_timeout > 0:
+                        scanner.set_timeout(yara_file_timeout)
                 except Exception:
                     pass
                 try:
@@ -1805,8 +1807,18 @@ class FileEnrichmentEngine:
                     env=env,
                     creationflags=creationflags,
                 )
+                stinger_timeout: Optional[int] = None
+                for _st_env in ("WFT_STINGER_TIMEOUT_SECONDS", "WFT_TOOL_TIMEOUT_SECONDS"):
+                    _raw_st = (os.environ.get(_st_env) or "").strip()
+                    if _raw_st:
+                        try:
+                            _st_val = int(float(_raw_st))
+                            stinger_timeout = _st_val if _st_val > 0 else None
+                            break
+                        except ValueError:
+                            pass
                 try:
-                    st_proc.wait(timeout=180)
+                    st_proc.wait(timeout=stinger_timeout)
                 except subprocess.TimeoutExpired:
                     if os.name == "nt":
                         try:
@@ -1926,7 +1938,7 @@ class FileEnrichmentEngine:
             return (sha256, logical_path, file_path.name.lower(), local_hits)
 
         if scan_items:
-            with ThreadPoolExecutor(max_workers=max(1, min(workers, 6))) as pool:
+            with ThreadPoolExecutor(max_workers=max(1, min(workers, 32))) as pool:
                 heur_results = list(pool.map(_eval_heuristics, scan_items))
 
             seen_heur_logical: Set[Tuple[str, str, str]] = set()

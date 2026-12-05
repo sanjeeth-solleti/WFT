@@ -403,8 +403,24 @@ export const App: React.FC = () => {
           loadCases(runningCaseId);
           loadRegistry(runningCaseId);
         }
-      } catch {
-        // ignore transient poll errors
+      } catch (err: any) {
+        const msg = String(err?.message || err || '');
+        if (msg.includes('404') || msg.toLowerCase().includes('not found')) {
+          setProcessTabState((prev) =>
+            prev && prev.activeCaseId === runningCaseId ? null : prev
+          );
+          setProcessingSessions((prev) => {
+            if (!prev[runningCaseId]) return prev;
+            const next = { ...prev };
+            delete next[runningCaseId];
+            try {
+              sessionStorage.setItem('wft_process_sessions_v1', JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }
       }
     };
     const timer = window.setInterval(poll, 2500);

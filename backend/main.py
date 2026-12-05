@@ -1371,7 +1371,7 @@ def process_case(
             detail=f"Unsupported source_type '{request.source_type}'. Expected folder, directory, image, or live_triage.",
         )
 
-    default_workers = 25
+    default_workers = 32
     try:
         clamped_workers = max(1, min(32, int(request.max_workers))) if request.max_workers is not None else default_workers
     except (TypeError, ValueError):
@@ -2420,7 +2420,7 @@ def _extract_case_metadata_dict(
         except Exception:
             img_size_val = None
 
-    max_workers_val = 25
+    max_workers_val = 32
     if raw_meta.get("max_workers") is not None:
         try:
             max_workers_val = max(1, min(32, int(str(raw_meta["max_workers"]).strip())))

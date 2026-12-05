@@ -1613,7 +1613,7 @@ class EvidenceExtractor:
         staging_dir: Optional[Union[str, Path]] = None,
         log_file: Optional[Union[str, Path]] = None,
         enable_vss: bool = False,
-        max_workers: int = 16,
+        max_workers: int = 32,
         selected_artifacts: Optional[Iterable[str]] = None,
     ) -> None:
         self.case_id = str(case_id).strip() if case_id else None
@@ -1624,7 +1624,7 @@ class EvidenceExtractor:
         else:
             self.selected_artifacts = tuple(str(x).strip() for x in selected_artifacts if x is not None)
         self.enable_vss = bool(enable_vss) or _artifacts_request_vss(self.selected_artifacts)
-        self.max_workers = max(1, min(32, int(max_workers or 16)))
+        self.max_workers = max(1, min(32, int(max_workers or 32)))
         self._log_lock = threading.Lock()
         self._last_log_msg: Optional[str] = None
 
@@ -1701,7 +1701,7 @@ class EvidenceExtractor:
         self,
         module_name: str,
         cmd_list: List[str],
-        timeout: int = 60,
+        timeout: Optional[int] = 300,
     ) -> subprocess.CompletedProcess:
         cmd_str = " ".join([f'"{c}"' if " " in c else c for c in cmd_list])
         self._log(f"Executing: {cmd_str}")
@@ -4627,7 +4627,7 @@ class EvidenceExtractor:
             copied = self._copy_file_safe(src_h, dst_h) if src_h.exists() else False
             if not copied and h_name in ("SYSTEM", "SOFTWARE"):
                 try:
-                    proc = self._execute_cmd(f"reg_save:{h_name}", ["reg", "save", f"HKLM\\{h_name}", str(dst_h), "/y"], timeout=20)
+                    proc = self._execute_cmd(f"reg_save:{h_name}", ["reg", "save", f"HKLM\\{h_name}", str(dst_h), "/y"], timeout=120)
                     if dst_h.exists() and dst_h.stat().st_size > 0:
                         self._clear_file_attributes(dst_h)
                         if src_h.exists():
@@ -4698,7 +4698,7 @@ class EvidenceExtractor:
                 nt_ok = self._copy_file_safe(nt_src, nt_dst, root_guard=staging_path)
                 if not nt_ok and user_dir.name.lower() == current_username:
                     try:
-                        self._execute_cmd(f"reg_save:HKCU:{uname_safe}", ["reg", "save", "HKCU", str(nt_dst), "/y"], timeout=20)
+                        self._execute_cmd(f"reg_save:HKCU:{uname_safe}", ["reg", "save", "HKCU", str(nt_dst), "/y"], timeout=120)
                         if nt_dst.exists() and nt_dst.stat().st_size > 0:
                             self._clear_file_attributes(nt_dst)
                             if nt_src.exists():
@@ -4727,7 +4727,7 @@ class EvidenceExtractor:
                 uc_ok = self._copy_file_safe(uc_src, uc_dst, root_guard=staging_path)
                 if not uc_ok and user_dir.name.lower() == current_username:
                     try:
-                        self._execute_cmd(f"reg_save:Classes:{uname_safe}", ["reg", "save", "HKCU\\Software\\Classes", str(uc_dst), "/y"], timeout=20)
+                        self._execute_cmd(f"reg_save:Classes:{uname_safe}", ["reg", "save", "HKCU\\Software\\Classes", str(uc_dst), "/y"], timeout=120)
                         if uc_dst.exists() and uc_dst.stat().st_size > 0:
                             self._clear_file_attributes(uc_dst)
                             if uc_src.exists():

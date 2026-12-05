@@ -1012,7 +1012,7 @@ class ProcessingPipeline:
                 res = _call_with_supported_kwargs(
                     self.runner.run_hindsight,
                     browsers_dir=self.staging_dir / "Browsers",
-                    max_workers=min(25, workers),
+                    max_workers=workers,
                 )
                 rows = _extract_row_count(res)
                 dur = int((time.time() - t0) * 1000)
@@ -1059,7 +1059,7 @@ class ProcessingPipeline:
                     [str(hs_bin), "-i", str(prof_dir), "-o", str(out_base), "-f", "jsonl"],
                     capture_output=True,
                     text=True,
-                    timeout=180,
+                    timeout=None,
                     check=False,
                 )
                 jsonl_path = Path(f"{out_base}.jsonl")
@@ -1907,7 +1907,7 @@ class ProcessingPipeline:
                         kw_scan_out = _call_with_supported_kwargs(
                             scan_keywords_for_case,
                             self.case_id,
-                            max_workers=max(2, workers // 2),
+                            max_workers=workers,
                         )
                         if isinstance(kw_scan_out, dict):
                             k_res.update(kw_scan_out)
@@ -1993,7 +1993,7 @@ class ProcessingPipeline:
                         enable_stinger=eff_stinger,
                         enable_ocr=eff_ocr,
                         enable_ioc=eff_ioc,
-                        max_workers=max(2, workers // 2),
+                        max_workers=workers,
                         progress_hook=_on_enrich_progress,
                     )
                     res_dict = _extract_table_counts_dict(enr_raw) if isinstance(enr_raw, dict) else {}
@@ -2017,7 +2017,7 @@ class ProcessingPipeline:
                     )
                     return {}
 
-            with ThreadPoolExecutor(max_workers=max(2, min(workers, 8))) as step4_pool:
+            with ThreadPoolExecutor(max_workers=max(2, min(workers, 16))) as step4_pool:
                 f_enr = step4_pool.submit(_enrichment_worker)
                 f_kw = step4_pool.submit(_keyword_indexing_worker, "Incremental Post-Enrichment")
                 enrichment_results = f_enr.result()

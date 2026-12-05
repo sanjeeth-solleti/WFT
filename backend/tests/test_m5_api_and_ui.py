@@ -869,11 +869,9 @@ def test_process_wizard_initial_options_presets_keywords_and_tool_paths(
         cb = page.get_by_test_id(f"artifact-checkbox-{heavy_id}")
         assert cb.count() == 1
 
-    # Verify max_workers defaults to 25 and updates cleanly within 1..32
-    workers_input = page.get_by_test_id("max-workers-input")
-    assert workers_input.input_value() == "25"
-    workers_input.fill("24")
-    assert page.get_by_text("24 Workers").is_visible()
+    # Verify Worker Threads slider/input bar has been removed and fixed 32 threads is shown
+    assert page.get_by_test_id("max-workers-input").count() == 0
+    assert page.get_by_text("32 Fixed").is_visible()
 
     # Step 1 Presets: 'Comprehensive IR' checks all 43; 'Quick Triage' unchecks heavy 3 without clobbering sourceType
     page.get_by_text("Case Details", exact=False).first.click()
@@ -916,6 +914,7 @@ def test_process_wizard_initial_options_presets_keywords_and_tool_paths(
     page.wait_for_timeout(300)
     assert len(process_payloads) == 1
     submitted = process_payloads[0]
+    assert submitted["max_workers"] == 32
     assert submitted["enable_yara"] is False
     assert submitted["enable_stinger"] is False
     assert "artifact_yara_hits" not in submitted["selected_artifacts"]

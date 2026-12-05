@@ -834,7 +834,8 @@ class CorporateIRParser(BaseParser):
                         capture_output=True,
                         text=True,
                         errors="replace",
-                        timeout=60,
+                        timeout=None,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
                     )
                     if proc.stdout and "Path: " in proc.stdout:
                         for sec in proc.stdout.split("Path: ")[1:]:

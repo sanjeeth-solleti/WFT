@@ -477,7 +477,7 @@ class DuckDBManager:
             return new_conn
 
     @classmethod
-    def configure_threads(cls, case_id: str, max_workers: int = 25) -> int:
+    def configure_threads(cls, case_id: str, max_workers: int = 32) -> int:
         """
         Configure DuckDB intra-query worker threads (clamped 1..32) under the per-case RLock.
         """
@@ -739,6 +739,21 @@ def query_paginated(
 query_artifact_table = query_paginated
 
 
+def _normalize_int32_exit_code(exit_code: Any) -> int:
+    """Convert unsigned 32-bit Windows/NTSTATUS exit codes (e.g. 0x8000809A) to signed INT32 for DuckDB."""
+    try:
+        ec = int(exit_code)
+    except (TypeError, ValueError):
+        return -1
+    if 2147483647 < ec <= 4294967295:
+        ec -= 4294967296
+    if ec > 2147483647:
+        return 2147483647
+    if ec < -2147483648:
+        return -2147483648
+    return ec
+
+
 def log_processing_event(
     case_id: str,
     module_name: str,
@@ -751,6 +766,15 @@ def log_processing_event(
 ) -> None:
     if DuckDBManager.is_case_deleted(case_id):
         return
+    safe_exit_code = _normalize_int32_exit_code(exit_code)
+    try:
+        safe_rows = max(0, int(rows_ingested or 0))
+    except (TypeError, ValueError):
+        safe_rows = 0
+    try:
+        safe_duration = max(0, int(duration_ms or 0))
+    except (TypeError, ValueError):
+        safe_duration = 0
     try:
         with DuckDBManager.get_lock(case_id):
             if DuckDBManager.is_case_deleted(case_id):
@@ -785,9 +809,9 @@ def log_processing_event(
                 [
                     module_name,
                     command_executed,
-                    exit_code,
-                    rows_ingested,
-                    duration_ms,
+                    safe_exit_code,
+                    safe_rows,
+                    safe_duration,
                     status,
                     error_message,
                 ],
@@ -1309,7 +1333,7 @@ def _build_combined_dedup_filter(
 def scan_keywords_for_case(
     case_id: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
-    max_workers: int = 16,
+    max_workers: int = 32,
 ) -> int:
     """
     Zero-spurious-hit, thread-safe, full-column + multi-threaded raw UTF-8/UTF-16LE keyword scanner (F18):

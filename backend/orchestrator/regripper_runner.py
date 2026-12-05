@@ -133,7 +133,7 @@ class RegRipperRunner:
         case_id: str,
         case_dir: Optional[Union[str, Path]] = None,
         log_fn: Optional[Callable[[str, str], None]] = None,
-        max_workers: int = 25,
+        max_workers: int = 32,
         db_manager: Any = None,
     ):
         self.case_id = str(case_id).strip()
@@ -153,7 +153,7 @@ class RegRipperRunner:
             register_case_dir(self.case_id, self.case_dir)
 
         self.log_fn = log_fn or self._default_log
-        self.max_workers = max(1, min(25 if max_workers is None else int(max_workers), 32))
+        self.max_workers = max(1, min(32 if max_workers is None else int(max_workers), 32))
         self.regripper_out_dir = (self.case_dir / "regripper").resolve()
         self.regripper_out_dir.mkdir(parents=True, exist_ok=True)
         self.log_file = (self.case_dir / "processing.log").resolve()
@@ -695,12 +695,27 @@ class RegRipperRunner:
         return None
 
     @staticmethod
+    def _resolve_rip_timeout() -> Optional[int]:
+        """Resolve RegRipper per-hive timeout. Default None (unlimited) for 500GB+ images;
+        override with WFT_REGRIPPER_TIMEOUT_SECONDS or WFT_TOOL_TIMEOUT_SECONDS."""
+        for env_key in ("WFT_REGRIPPER_TIMEOUT_SECONDS", "WFT_TOOL_TIMEOUT_SECONDS"):
+            raw = (os.environ.get(env_key) or "").strip()
+            if raw:
+                try:
+                    val = int(float(raw))
+                    return val if val > 0 else None
+                except ValueError:
+                    pass
+        return None
+
+    @staticmethod
     def _invoke_rip_on_hive(
         rip_exe: Path,
         hive_path: Path,
         h_type: str,
     ) -> Tuple[subprocess.CompletedProcess, str]:
         cmd = [str(rip_exe), "-r", str(hive_path), "-a"]
+        rip_timeout = RegRipperRunner._resolve_rip_timeout()
         try:
             proc = subprocess.run(
                 cmd,
@@ -709,7 +724,7 @@ class RegRipperRunner:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=600,
+                timeout=rip_timeout,
                 creationflags=_NO_WINDOW,
             )
             stdout_text = proc.stdout or ""
@@ -745,7 +760,7 @@ class RegRipperRunner:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    timeout=180,
+                    timeout=rip_timeout,
                     creationflags=_NO_WINDOW,
                 )
                 if (fb_proc.stdout or "").strip():

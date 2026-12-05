@@ -1235,9 +1235,9 @@ class BulkExtractorRunner:
     @staticmethod
     def _compute_time_budget(src: Path) -> int:
         """
-        Size-aware wall-clock budget for bulk_extractor (seconds).
-        Default: 30 min minimum, ~45 s per GiB of evidence, capped at 12 h.
-        Override with WFT_BE_MAX_SECONDS (0 or negative = unlimited).
+        Wall-clock budget for bulk_extractor (seconds).
+        Default: unlimited (10**9) so 500GB+ images never time out mid-scan.
+        Override with WFT_BE_MAX_SECONDS (positive integer to cap; 0 or negative = unlimited).
         """
         raw_env = (os.environ.get("WFT_BE_MAX_SECONDS") or "").strip()
         if raw_env:
@@ -1246,53 +1246,7 @@ class BulkExtractorRunner:
                 return env_val if env_val > 0 else 10 ** 9
             except ValueError:
                 pass
-        total_bytes = 0
-        try:
-            if src.is_file():
-                total_bytes = src.stat().st_size
-                # Include split E01/E02..E99/EAA..EZZ or .001/.002 segments
-                stem_low = src.with_suffix("").name.lower()
-                for sib in src.parent.iterdir():
-                    if (
-                        sib != src
-                        and sib.is_file()
-                        and sib.with_suffix("").name.lower() == stem_low
-                        and re.match(r"^\.(?:(?:e|ex|s)(?:\d{2,3}|[a-z]{2})|\d{3})$", sib.suffix.lower())
-                    ):
-                        total_bytes += sib.stat().st_size
-                if src.suffix.lower() in (".e01", ".ex01"):
-                    try:
-                        import pyewf  # type: ignore
-                        ewf_glob = pyewf.glob(str(src))
-                        ewf_h = pyewf.handle()
-                        ewf_h.open(ewf_glob)
-                        try:
-                            media_sz = int(ewf_h.get_media_size() or 0)
-                            if media_sz > total_bytes:
-                                total_bytes = media_sz
-                        finally:
-                            ewf_h.close()
-                    except Exception:
-                        pass
-            elif src.is_dir():
-                file_count = 0
-                for root, dirs, files in os.walk(str(src), followlinks=False):
-                    dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() != "bulk_extractor_out"]
-                    for fn in files:
-                        fp = os.path.join(root, fn)
-                        try:
-                            total_bytes += os.path.getsize(fp)
-                            file_count += 1
-                            if file_count >= 50000:
-                                break
-                        except OSError:
-                            continue
-                    if file_count >= 50000:
-                        break
-        except OSError:
-            pass
-        gib = total_bytes / float(1024 ** 3)
-        return int(min(12 * 3600, max(1800, int(gib * 45))))
+        return 10 ** 9
 
     def _run_be_process(self, cmd: List[str], time_budget_s: int) -> Tuple[int, Optional[str], bool]:
         """

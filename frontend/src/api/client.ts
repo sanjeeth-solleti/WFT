@@ -366,7 +366,7 @@ export interface ProcessingLog {
   exit_code: number;
   rows_ingested: number;
   duration_ms: number;
-  status: 'RUNNING' | 'SUCCESS' | 'WARNING' | 'ERROR';
+  status: 'RUNNING' | 'SUCCESS' | 'WARNING' | 'ERROR' | 'FAILED' | 'SKIPPED';
   error_message?: string;
 }
 

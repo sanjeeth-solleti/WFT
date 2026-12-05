@@ -232,6 +232,21 @@ const ALL_CATALOG_IDS = new Set<string>(
   ARTIFACT_CATEGORIES_CATALOG.flatMap((cat) => cat.items.map((item) => item.id))
 );
 
+const FIXED_MAX_WORKERS = 32;
+
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '0ms';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = ms / 1000;
+  if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.round(totalSec % 60);
+  if (mins < 60) return `${mins}m ${secs}s`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hrs}h ${remMins}m`;
+}
+
 function normPath(p: string): string {
   return (p || '').trim().replace(/^["']|["']$/g, '').replace(/[\\/]+$/, '').toLowerCase();
 }
@@ -403,9 +418,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
   const [enableHindsight, setEnableHindsight] = useState<boolean>(
     () => persistedState?.enableHindsight ?? true
   );
-  const [maxWorkers, setMaxWorkers] = useState<number>(
-    () => persistedState?.maxWorkers ?? 25
-  );
+  const maxWorkers = FIXED_MAX_WORKERS;
   const [initialKeywords, setInitialKeywords] = useState<StagedKeywordItem[]>(
     () => persistedState?.initialKeywords || []
   );
@@ -445,6 +458,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
   const [isLogDrawerExpanded, setIsLogDrawerExpanded] = useState(false);
   const prevStatusRef = useRef<string | undefined>(persistedState?.statusData?.status);
   const prevCurrentCaseIdRef = useRef<string>(currentCaseId);
+  const hasCustomCaseNameRef = useRef<boolean>(hasCustomCaseName);
+  hasCustomCaseNameRef.current = hasCustomCaseName;
 
   useEffect(() => {
     const prevPropCaseId = prevCurrentCaseIdRef.current;
@@ -504,29 +519,35 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
           return res;
         });
 
-        // Hydrate case details from backend metadata if available and not overwritten by an active unsaved draft
+        // Hydrate case details from backend metadata without overwriting user edits (functional updaters avoid stale closures)
         if (!isOpenAsModal && res.case_metadata && Object.keys(res.case_metadata).length > 0) {
           const meta = res.case_metadata;
-          if (!hasCustomCaseName && (meta.case_name || res.case_name)) {
+          if (!hasCustomCaseNameRef.current && (meta.case_name || res.case_name)) {
             setCaseName(String(meta.case_name || res.case_name));
           }
-          if (meta.case_number && !caseNumber) {
-            setCaseNumber(String(meta.case_number));
+          if (meta.case_number) {
+            setCaseNumber((prev) => prev || String(meta.case_number));
           }
-          if (meta.examiner && !examinerName) {
-            setExaminerName(String(meta.examiner));
+          if (meta.examiner) {
+            setExaminerName((prev) => prev || String(meta.examiner));
           }
-          if (meta.notes && !caseNotes) {
-            setCaseNotes(String(meta.notes));
+          if (meta.notes) {
+            setCaseNotes((prev) => prev || String(meta.notes));
           }
-          if (meta.source_path && !sourcePath) {
-            setSourcePath(String(meta.source_path));
+          if (meta.target_dir) {
+            setTargetStorageDir((prev) => prev || String(meta.target_dir));
           }
-          if (meta.source_type && !sourcePath) {
-            const st = String(meta.source_type);
-            if (st === 'folder' || st === 'image' || st === 'live_triage' || st === 'directory') {
-              setSourceType(st);
-            }
+          if (meta.source_path) {
+            setSourcePath((prev) => {
+              if (prev) return prev;
+              if (meta.source_type) {
+                const st = String(meta.source_type);
+                if (st === 'folder' || st === 'image' || st === 'live_triage' || st === 'directory') {
+                  setSourceType(st);
+                }
+              }
+              return String(meta.source_path);
+            });
           }
         }
 
@@ -721,21 +742,34 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
     syncEngineBooleansFromSet(next, true);
   };
 
-  // Single-click Process Evidence: starts immediately and jumps directly to live execution monitor
+  const isProcessingRunning = isSubmitting || statusData?.status === 'RUNNING';
+  const isProcessingCompleted =
+    statusData?.status === 'SUCCESS' || statusData?.status === 'COMPLETED';
+  const canExamineArtifacts = Boolean(
+    onNavigateToExamine &&
+      !isProcessingRunning &&
+      (isOpenAsModal
+        ? Boolean(activeCaseId && isProcessingCompleted)
+        : Boolean(activeCaseId || currentCaseId) &&
+          (statusData ? isProcessingCompleted || statusData.status === 'IDLE' : Boolean(currentCaseId)))
+  );
+
+  // Single-click Process Evidence: starts immediately and stays on Step 4 (live Execution Monitor)
   const handleStartProcessing = async () => {
     if (isSubmitting) return;
-    if (statusData?.status === 'RUNNING' || isProcessingRunning) {
+    if (statusData?.status === 'RUNNING') {
       setCurrentStep(4);
-      if (isOpenAsModal && onCloseModal) {
-        onCloseModal();
-      }
-      if (onNavigateToExamine) {
-        onNavigateToExamine();
-      }
       return;
     }
     setIsSubmitting(true);
     setSubmissionError(null);
+
+    if (!caseName.trim()) {
+      setSubmissionError('Please enter a Case Name in Step 1 before starting processing.');
+      setCurrentStep(1);
+      setIsSubmitting(false);
+      return;
+    }
 
     const finalSourcePath = sourcePath.trim().replace(/^["']|["']$/g, '').trim();
     if (!finalSourcePath) {
@@ -755,8 +789,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
     }
 
     try {
-      const clampedWorkers = Math.max(1, Math.min(32, Number(maxWorkers) || 25));
-      const shouldNavigateRightAway = !isOpenAsModal;
+      const clampedWorkers = FIXED_MAX_WORKERS;
       const outgoingSet = new Set(selectedArtifactIds);
       if (enableYara) outgoingSet.add('artifact_yara_hits');
       else outgoingSet.delete('artifact_yara_hits');
@@ -826,9 +859,6 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
         );
       }
       onCaseCreated(res.case_id);
-      if (shouldNavigateRightAway && onNavigateToExamine) {
-        onNavigateToExamine();
-      }
     } catch (err: unknown) {
       setSubmissionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -862,12 +892,6 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
     ? activeCategoryObj.items.filter((i) => selectedArtifactIds.has(i.id)).length
     : 0;
 
-  const isProcessingRunning = isSubmitting || statusData?.status === 'RUNNING';
-  const isProcessingCompleted =
-    statusData?.status === 'SUCCESS' || statusData?.status === 'COMPLETED';
-  const canExamineArtifacts = Boolean(
-    onNavigateToExamine && (activeCaseId || currentCaseId)
-  );
   const displayCaseName =
     (hasCustomCaseName && caseName.trim()) ||
     (activeCaseId && statusData?.case_id === activeCaseId && statusData?.case_name) ||
@@ -911,7 +935,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                 className="flex items-center gap-1.5 px-3.5 py-1 bg-[#166534] hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-xs font-bold transition-colors shadow-2xs cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>{isProcessingRunning ? 'Go to Artifacts' : 'Process Evidence Now'}</span>
+                <span>{isProcessingRunning ? 'View Execution Monitor' : 'Process Evidence Now'}</span>
               </button>
             )}
 
@@ -990,7 +1014,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
               </div>
               <div className="text-slate-500 dark:text-slate-400 flex justify-between">
                 <span>Threads:</span>
-                <span className="text-[#0284c7] dark:text-[#38bdf8] font-bold">{maxWorkers} Workers</span>
+                <span className="text-[#0284c7] dark:text-[#38bdf8] font-bold">{FIXED_MAX_WORKERS} Fixed</span>
               </div>
               <div className="text-slate-500 dark:text-slate-400 flex justify-between">
                 <span>VSS/Carve/BE:</span>
@@ -1329,29 +1353,6 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
                   {step3SubTab === 'artifacts' && (
                     <div className="flex items-center gap-3">
-                      <div className="flex items-center gap-2 px-2.5 py-1 rounded bg-slate-100 dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] text-xs">
-                        <Cpu className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
-                        <label htmlFor="wft-max-workers-input" className="text-slate-600 dark:text-slate-400 font-medium">Worker Threads:</label>
-                        <input
-                          type="range"
-                          min={1}
-                          max={32}
-                          value={maxWorkers}
-                          onChange={(e) => setMaxWorkers(Math.max(1, Math.min(32, Number(e.target.value) || 25)))}
-                          aria-label="Multi-Threading Worker Threads Slider"
-                          className="w-20 accent-[#0284c7] cursor-pointer"
-                        />
-                        <input
-                          id="wft-max-workers-input"
-                          data-testid="max-workers-input"
-                          type="number"
-                          min={1}
-                          max={32}
-                          value={maxWorkers}
-                          onChange={(e) => setMaxWorkers(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-                          className="w-12 px-1 py-0.5 text-xs font-mono font-bold text-center bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded text-[#0284c7] dark:text-[#38bdf8]"
-                        />
-                      </div>
                       <button
                         type="button"
                         onClick={() => toggleAllGlobally(true)}
@@ -1563,7 +1564,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                             Source: {sourcePath}
                           </span>
                         )}
-                        <span>Threads: {maxWorkers}</span>
+                        <span>Threads: {FIXED_MAX_WORKERS} (Fixed)</span>
                       </div>
                     </div>
 
@@ -1585,7 +1586,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   <div className="space-y-1">
                     <div className="flex justify-between text-xs font-mono text-slate-500 dark:text-slate-400">
                       <span className="truncate max-w-[500px]">
-                        {statusData?.current_step || 'Processing evidence...'}
+                        {statusData?.current_step ||
+                          (isProcessingRunning ? 'Processing evidence...' : 'Ready to process evidence')}
                       </span>
                       <span className="font-bold text-[#0284c7] dark:text-[#38bdf8]">{statusData?.progress || 0}%</span>
                     </div>
@@ -1639,7 +1641,9 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       >
                         <option value="ALL">All Status</option>
                         <option value="SUCCESS">Success Only</option>
+                        <option value="WARNING">Warnings Only</option>
                         <option value="ERROR">Errors Only</option>
+                        <option value="SKIPPED">Skipped Only</option>
                       </select>
 
                       <button
@@ -1657,7 +1661,11 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   <div className="flex-1 overflow-y-auto">
                     {filteredLogs.length === 0 ? (
                       <div className="p-8 text-center text-slate-500 text-xs italic">
-                        Executing pipeline modules... Logs will appear here live.
+                        {logs.length > 0
+                          ? 'No module logs match the current search or status filter.'
+                          : isProcessingRunning
+                          ? 'Executing pipeline modules... Logs will appear here live.'
+                          : 'No execution logs recorded for this case yet.'}
                       </div>
                     ) : (
                       <table className="w-full text-left text-xs border-collapse">
@@ -1677,16 +1685,30 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                               <td className="py-2 px-3 font-mono font-bold text-[#0f172a] dark:text-[#f8fafc]">
                                 {log.module_name}
                               </td>
-                              <td className="py-2 px-3 font-mono text-slate-500 dark:text-slate-400 truncate max-w-xs" title={log.command_executed}>
-                                {log.command_executed}
+                              <td className="py-2 px-3 font-mono text-slate-500 dark:text-slate-400 max-w-xs">
+                                <div className="truncate" title={log.command_executed}>
+                                  {log.command_executed}
+                                </div>
+                                {log.error_message && (
+                                  <div
+                                    className="text-[10px] text-[#991b1b] dark:text-red-400 truncate mt-0.5"
+                                    title={log.error_message}
+                                  >
+                                    {log.error_message}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2 px-3">
                                 <span
                                   className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase ${
                                     log.status === 'SUCCESS'
                                       ? 'badge-status-success'
-                                      : log.status === 'ERROR'
+                                      : log.status === 'ERROR' || log.status === 'FAILED'
                                       ? 'badge-status-error'
+                                      : log.status === 'WARNING'
+                                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+                                      : log.status === 'SKIPPED'
+                                      ? 'badge-status-neutral'
                                       : 'badge-status-running'
                                   }`}
                                 >
@@ -1694,7 +1716,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                 </span>
                               </td>
                               <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">
-                                {log.duration_ms}ms
+                                {formatDurationMs(log.duration_ms)}
                               </td>
                               <td className="py-2 px-3 font-mono font-bold text-[#0284c7] dark:text-[#38bdf8]">
                                 {log.rows_ingested.toLocaleString()}
@@ -1755,7 +1777,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     onClick={() => setCurrentStep((prev) => Math.min(3, prev + 1))}
                     className="px-4 py-1.5 rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 text-xs font-semibold flex items-center gap-1.5 border border-[#cbd5e1] dark:border-[#334155] transition-colors cursor-pointer"
                   >
-                    <span>Configure Options</span>
+                    <span>{currentStep === 1 ? 'Next: Evidence Sources' : 'Next: Processing Options'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )}
@@ -1773,7 +1795,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       {isSubmitting
                         ? 'Starting...'
                         : isProcessingRunning
-                        ? 'Go to Artifacts'
+                        ? 'View Execution Monitor'
                         : 'Process Evidence'}
                     </span>
                   </button>
