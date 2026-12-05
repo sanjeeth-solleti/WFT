@@ -4,12 +4,14 @@ Executes bulk_extractor64.exe (-0 -q -Z -j <workers>) against disk images or dir
 applies strict Requirement R3 zero-false-positive context & structural validation across
 two-pass feature and histogram outputs, and batch-ingests into DuckDB under per-case lock.
 """
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import threading
 import time
+import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -180,6 +182,49 @@ def _bind_case_dir_if_needed(case_id: str, case_dir: Path, db_manager: Any = Non
             register_case_dir(case_id, resolved_dir)
 
 
+def _map_feature_offset(
+    offset_str: str,
+    evidence_source: Path,
+    directory_mode: bool,
+) -> Tuple[str, Optional[int], Optional[str]]:
+    """Map a bulk_extractor position without inventing file-level provenance."""
+    raw_pos = str(offset_str or "").strip()
+    numeric_match = re.match(r"^(\d+)(?:-(.+))?$", raw_pos)
+    if numeric_match:
+        return (
+            str(evidence_source),
+            int(numeric_match.group(1)),
+            numeric_match.group(2) or None,
+        )
+
+    path_match = re.match(r"^(.*?):(\d+)(?:-(.+))?$", raw_pos)
+    if directory_mode and path_match and path_match.group(1):
+        raw_path = path_match.group(1).strip()
+        candidate = Path(raw_path)
+        evidence_path = candidate if candidate.is_absolute() else evidence_source / candidate
+        return (
+            str(evidence_path),
+            int(path_match.group(2)),
+            path_match.group(3) or None,
+        )
+
+    if directory_mode and re.match(r"^(?:[A-Za-z]:[\\/]|[\\/]{2})[^:]*$", raw_pos):
+        return (raw_pos, None, None)
+
+    return (str(evidence_source), None, None)
+
+
+def _sha256_file(path: Path) -> Optional[str]:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def _ensure_core_audit_tables(cursor: Any) -> None:
     """Guarantee processing_logs + artifact_registry exist even without prior init_case_db()."""
     cursor.execute("CREATE SEQUENCE IF NOT EXISTS seq_log_id START 1;")
@@ -223,7 +268,13 @@ def _ensure_be_tables(cursor: Any, reset: bool = True) -> None:
             offset_str VARCHAR,
             feature VARCHAR,
             context VARCHAR,
-            source_file VARCHAR
+            source_file VARCHAR,
+            evidence_source VARCHAR,
+            evidence_path VARCHAR,
+            byte_offset BIGINT,
+            offset_chain VARCHAR,
+            source_mode VARCHAR,
+            run_id VARCHAR
         );
         """
     )
@@ -234,15 +285,48 @@ def _ensure_be_tables(cursor: Any, reset: bool = True) -> None:
             scanner VARCHAR,
             count BIGINT,
             feature VARCHAR,
-            source_file VARCHAR
+            source_file VARCHAR,
+            evidence_source VARCHAR,
+            source_mode VARCHAR,
+            run_id VARCHAR
         );
         """
     )
-    cursor.execute("ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS _row_id BIGINT;")
-    cursor.execute("ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS _row_id BIGINT;")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS parsed_bulk_extractor_carved_files (
+            _row_id BIGINT,
+            file_name VARCHAR,
+            carved_path VARCHAR,
+            relative_path VARCHAR,
+            extension VARCHAR,
+            size_bytes BIGINT,
+            sha256 VARCHAR,
+            scanner VARCHAR,
+            evidence_source VARCHAR,
+            source_mode VARCHAR,
+            run_id VARCHAR
+        );
+        """
+    )
+    for stmt in (
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS _row_id BIGINT;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS evidence_source VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS evidence_path VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS byte_offset BIGINT;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS offset_chain VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS source_mode VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS run_id VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS _row_id BIGINT;",
+        "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS evidence_source VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS source_mode VARCHAR;",
+        "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS run_id VARCHAR;",
+    ):
+        cursor.execute(stmt)
     if reset:
         cursor.execute("DELETE FROM parsed_bulk_extractor_features;")
         cursor.execute("DELETE FROM parsed_bulk_extractor_histograms;")
+        cursor.execute("DELETE FROM parsed_bulk_extractor_carved_files;")
 
 
 def _is_valid_pe_or_elf_binary(path: Optional[Path]) -> bool:
@@ -952,10 +1036,15 @@ class BulkExtractorRunner:
         self,
         out_dir: Optional[Path] = None,
         enable_carving: bool = True,
+        feature_batch_callback: Optional[Callable[[List[Tuple[str, str, str, str, str]]], None]] = None,
+        histogram_batch_callback: Optional[Callable[[List[Tuple[str, int, str, str]]], None]] = None,
+        batch_size: int = 5000,
+        max_workers: int = 8,
     ) -> Tuple[List[Tuple[str, str, str, str, str]], List[Tuple[str, int, str, str]], int]:
         """
         Two-pass parser (Features -> Histograms) over bulk_extractor output folder.
-        Returns (feature_rows, histogram_rows, carved_files_count).
+        Returns (feature_rows, histogram_rows, carved_files_count). Optional callbacks
+        stream validated batches instead of retaining every row in Python memory.
         """
         target_dir = Path(out_dir).resolve() if out_dir is not None else self.out_dir
         if not target_dir.is_dir():
@@ -1026,6 +1115,7 @@ class BulkExtractorRunner:
             local_acc_glob: Set[str] = set()
             local_rej_glob: Set[str] = set()
             feature_occurrence_counts: Dict[str, int] = defaultdict(int)
+            emitted_row_count = 0
             try:
                 with self._open_be_text_with_retry(fpath) as f:
                     for raw_line in f:
@@ -1057,12 +1147,16 @@ class BulkExtractorRunner:
                             occ_cnt = feature_occurrence_counts[feat_key_low]
                             if (
                                 occ_cnt < max_occurrences_per_feature
-                                and len(local_rows) < max_features_per_scanner
+                                and emitted_row_count < max_features_per_scanner
                             ):
                                 feature_occurrence_counts[feat_key_low] = occ_cnt + 1
                                 local_rows.append(
                                     (scanner, offset_str, feat_val, clean_ctx or ctx_val, source_name)
                                 )
+                                emitted_row_count += 1
+                                if feature_batch_callback and len(local_rows) >= batch_size:
+                                    feature_batch_callback(local_rows)
+                                    local_rows = []
                         else:
                             local_rej_fam[family].update(norm_keys)
                             local_rej_glob.update(norm_keys)
@@ -1072,6 +1166,9 @@ class BulkExtractorRunner:
                                 local_rej_fam["domain"].update(dom_keys)
             except OSError as ex:
                 self.log_fn(f"Warning reading feature file {fpath.name}: {ex}", "WARNING")
+            if feature_batch_callback and local_rows:
+                feature_batch_callback(local_rows)
+                local_rows = []
             return (
                 scanner,
                 family,
@@ -1083,7 +1180,8 @@ class BulkExtractorRunner:
             )
 
         if len(feature_files) > 1:
-            with ThreadPoolExecutor(max_workers=min(32, len(feature_files))) as pool:
+            parse_workers = max(1, min(int(max_workers or 1), 32, len(feature_files)))
+            with ThreadPoolExecutor(max_workers=parse_workers) as pool:
                 file_results = list(pool.map(_parse_single_feature_file, feature_files))
         else:
             file_results = [_parse_single_feature_file(fp) for fp in feature_files]
@@ -1153,9 +1251,15 @@ class BulkExtractorRunner:
                             continue
 
                         histogram_rows.append((scanner, cnt, feat_val, source_name))
+                        if histogram_batch_callback and len(histogram_rows) >= batch_size:
+                            histogram_batch_callback(histogram_rows)
+                            histogram_rows = []
             except OSError as ex:
                 self.log_fn(f"Warning reading histogram file {hpath.name}: {ex}", "WARNING")
 
+        if histogram_batch_callback and histogram_rows:
+            histogram_batch_callback(histogram_rows)
+            histogram_rows = []
         return (feature_rows, histogram_rows, carved_count)
 
     def _upsert_registry_and_log(
@@ -1168,6 +1272,7 @@ class BulkExtractorRunner:
         duration_ms: int,
         status: str,
         error_message: Optional[str] = None,
+        carved_count: int = 0,
     ) -> None:
         cursor.execute(
             "DELETE FROM artifact_registry WHERE table_name = 'parsed_bulk_extractor_features' AND artifact_id != 'bulk_extractor_features';"
@@ -1200,6 +1305,21 @@ class BulkExtractorRunner:
         )
 
         cursor.execute(
+            "DELETE FROM artifact_registry WHERE table_name = 'parsed_bulk_extractor_carved_files' AND artifact_id != 'bulk_extractor_carved_files';"
+        )
+        cursor.execute(
+            """
+            INSERT OR REPLACE INTO artifact_registry (
+                artifact_id, category, display_name, table_name, source_tool, row_count, last_updated
+            ) VALUES (
+                'bulk_extractor_carved_files', 'REFINED RESULTS', 'Bulk Extractor Carved Files',
+                'parsed_bulk_extractor_carved_files', 'bulk_extractor', ?, CURRENT_TIMESTAMP
+            );
+            """,
+            [carved_count],
+        )
+
+        cursor.execute(
             """
             INSERT INTO processing_logs (
                 log_id, timestamp_utc, module_name, command_executed,
@@ -1220,7 +1340,7 @@ class BulkExtractorRunner:
 
         log_line = (
             f"[BulkExtractor] Status={status} ExitCode={exit_code} "
-            f"Features={feat_count} Histograms={hist_count} Duration={duration_ms}ms | Cmd: {command_executed}"
+            f"Features={feat_count} Histograms={hist_count} CarvedFiles={carved_count} Duration={duration_ms}ms | Cmd: {command_executed}"
         )
         if error_message:
             log_line += f" | Error: {error_message}"
@@ -1231,6 +1351,174 @@ class BulkExtractorRunner:
                     f.write(log_line)
         except OSError:
             pass
+
+    def _reset_output_tables(self) -> None:
+        with self.db_manager.get_lock(self.case_id):
+            conn = self.db_manager.get_connection(self.case_id, read_only=False)
+            cursor = conn.cursor()
+            _ensure_core_audit_tables(cursor)
+            _ensure_be_tables(cursor, reset=True)
+
+    def _execute_db_batch(self, table_name: str, columns: List[str], rows: List[Tuple[Any, ...]]) -> None:
+        if not rows:
+            return
+        placeholders = ", ".join(["?"] * len(columns))
+        column_sql = ", ".join(columns)
+        insert_sql = f'INSERT INTO "{table_name}" ({column_sql}) VALUES ({placeholders});'
+        for attempt in range(4):
+            try:
+                with self.db_manager.get_lock(self.case_id):
+                    conn = self.db_manager.get_connection(self.case_id, read_only=False)
+                    cursor = conn.cursor()
+                    cursor.execute("BEGIN TRANSACTION;")
+                    try:
+                        cursor.executemany(insert_sql, rows)
+                        cursor.execute("COMMIT;")
+                    except Exception:
+                        try:
+                            cursor.execute("ROLLBACK;")
+                        except Exception:
+                            pass
+                        raise
+                return
+            except Exception as exc:
+                err_low = str(exc).lower()
+                if attempt < 3 and any(
+                    token in err_low
+                    for token in ("transactioncontext", "failed to commit", "device is not ready", "could not flush")
+                ):
+                    time.sleep(0.6 * (attempt + 1))
+                    continue
+                raise
+
+    def _insert_feature_batch(
+        self,
+        start_index: int,
+        rows: List[Tuple[str, str, str, str, str]],
+        evidence_source: Path,
+        directory_mode: bool,
+        source_mode: str,
+        run_id: str,
+    ) -> None:
+        numbered_rows: List[Tuple[Any, ...]] = []
+        for index, row in enumerate(rows, start=start_index + 1):
+            scanner, offset_str, feature, context, source_file = row
+            evidence_path, byte_offset, offset_chain = _map_feature_offset(
+                offset_str, evidence_source, directory_mode
+            )
+            numbered_rows.append(
+                (
+                    index,
+                    scanner,
+                    offset_str,
+                    feature,
+                    context,
+                    source_file,
+                    str(evidence_source),
+                    evidence_path,
+                    byte_offset,
+                    offset_chain,
+                    source_mode,
+                    run_id,
+                )
+            )
+        self._execute_db_batch(
+            "parsed_bulk_extractor_features",
+            [
+                "_row_id", "scanner", "offset_str", "feature", "context", "source_file",
+                "evidence_source", "evidence_path", "byte_offset", "offset_chain", "source_mode", "run_id",
+            ],
+            numbered_rows,
+        )
+
+    def _insert_histogram_batch(
+        self,
+        start_index: int,
+        rows: List[Tuple[str, int, str, str]],
+        evidence_source: Path,
+        source_mode: str,
+        run_id: str,
+    ) -> None:
+        numbered_rows = [
+            (
+                index,
+                scanner,
+                int(count),
+                feature,
+                source_file,
+                str(evidence_source),
+                source_mode,
+                run_id,
+            )
+            for index, (scanner, count, feature, source_file) in enumerate(rows, start=start_index + 1)
+        ]
+        self._execute_db_batch(
+            "parsed_bulk_extractor_histograms",
+            [
+                "_row_id", "scanner", "count", "feature", "source_file",
+                "evidence_source", "source_mode", "run_id",
+            ],
+            numbered_rows,
+        )
+
+    def _ingest_carved_inventory(
+        self,
+        evidence_source: Path,
+        source_mode: str,
+        run_id: str,
+    ) -> int:
+        if not self.out_dir.is_dir():
+            return 0
+        row_id = 0
+        inserted = 0
+        batch: List[Tuple[Any, ...]] = []
+        for scanner_dir in sorted((p for p in self.out_dir.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
+            for carved_path in sorted(scanner_dir.rglob("*"), key=lambda p: str(p).lower()):
+                try:
+                    if not carved_path.is_file():
+                        continue
+                    size_bytes = carved_path.stat().st_size
+                except OSError:
+                    continue
+                relative_path = carved_path.relative_to(self.out_dir).as_posix()
+                row_id += 1
+                batch.append(
+                    (
+                        row_id,
+                        carved_path.name,
+                        str(carved_path.resolve()),
+                        relative_path,
+                        carved_path.suffix.lower(),
+                        size_bytes,
+                        _sha256_file(carved_path),
+                        scanner_dir.name.lower(),
+                        str(evidence_source),
+                        source_mode,
+                        run_id,
+                    )
+                )
+                if len(batch) >= 1000:
+                    self._execute_db_batch(
+                        "parsed_bulk_extractor_carved_files",
+                        [
+                            "_row_id", "file_name", "carved_path", "relative_path", "extension",
+                            "size_bytes", "sha256", "scanner", "evidence_source", "source_mode", "run_id",
+                        ],
+                        batch,
+                    )
+                    inserted += len(batch)
+                    batch = []
+        if batch:
+            self._execute_db_batch(
+                "parsed_bulk_extractor_carved_files",
+                [
+                    "_row_id", "file_name", "carved_path", "relative_path", "extension",
+                    "size_bytes", "sha256", "scanner", "evidence_source", "source_mode", "run_id",
+                ],
+                batch,
+            )
+            inserted += len(batch)
+        return inserted
 
     @staticmethod
     def _compute_time_budget(src: Path) -> int:
@@ -1516,148 +1804,96 @@ class BulkExtractorRunner:
                 if sub.is_dir():
                     shutil.rmtree(sub, ignore_errors=True)
 
-        feature_rows, histogram_rows, carved_files_count = self.parse_output_directory(
-            self.out_dir, enable_carving=enable_carving
+        run_id = uuid.uuid4().hex
+        source_mode = "directory" if is_dir_mode else (
+            "disk_image" if src.suffix.lower() in DISK_IMAGE_EXTENSIONS else "file"
+        )
+        self._reset_output_tables()
+        ingest_lock = threading.Lock()
+        feature_buffer: List[Tuple[str, str, str, str, str]] = []
+        histogram_buffer: List[Tuple[str, int, str, str]] = []
+        feature_count = 0
+        histogram_count = 0
+
+        def _flush_features() -> None:
+            nonlocal feature_count
+            if not feature_buffer:
+                return
+            batch = list(feature_buffer)
+            feature_buffer.clear()
+            self._insert_feature_batch(
+                feature_count, batch, src, is_dir_mode, source_mode, run_id
+            )
+            feature_count += len(batch)
+
+        def _flush_histograms() -> None:
+            nonlocal histogram_count
+            if not histogram_buffer:
+                return
+            batch = list(histogram_buffer)
+            histogram_buffer.clear()
+            self._insert_histogram_batch(
+                histogram_count, batch, src, source_mode, run_id
+            )
+            histogram_count += len(batch)
+
+        def _on_feature_batch(rows: List[Tuple[str, str, str, str, str]]) -> None:
+            with ingest_lock:
+                feature_buffer.extend(rows)
+                if len(feature_buffer) >= 10_000:
+                    _flush_features()
+
+        def _on_histogram_batch(rows: List[Tuple[str, int, str, str]]) -> None:
+            with ingest_lock:
+                histogram_buffer.extend(rows)
+                if len(histogram_buffer) >= 10_000:
+                    _flush_histograms()
+
+        self.parse_output_directory(
+            self.out_dir,
+            enable_carving=enable_carving,
+            feature_batch_callback=_on_feature_batch,
+            histogram_batch_callback=_on_histogram_batch,
+            batch_size=5000,
+            max_workers=max(1, min(8, clamped_workers)),
+        )
+        with ingest_lock:
+            _flush_features()
+            _flush_histograms()
+
+        carved_files_count = (
+            self._ingest_carved_inventory(src, source_mode, run_id) if enable_carving else 0
         )
         duration_ms = int((time.time() - t0) * 1000)
         run_status = "SUCCESS" if exit_code == 0 else "WARNING"
 
-        _be_batch_size = 50_000
-        for _db_attempt in range(4):
-            try:
-                with self.db_manager.get_lock(self.case_id):
-                    conn = self.db_manager.get_connection(self.case_id, read_only=False)
-                    cursor = conn.cursor()
-                    _ensure_core_audit_tables(cursor)
-                    _ensure_be_tables(cursor, reset=True)
-
-                    if feature_rows:
-                        for start_idx in range(0, len(feature_rows), _be_batch_size):
-                            chunk = feature_rows[start_idx : start_idx + _be_batch_size]
-                            inserted_fast = False
-                            if len(chunk) >= 500:
-                                try:
-                                    import pyarrow as pa
-
-                                    pa_feat = pa.table(
-                                        {
-                                            "_row_id": list(range(start_idx + 1, start_idx + len(chunk) + 1)),
-                                            "scanner": [r[0] for r in chunk],
-                                            "offset_str": [r[1] for r in chunk],
-                                            "feature": [r[2] for r in chunk],
-                                            "context": [r[3] for r in chunk],
-                                            "source_file": [r[4] for r in chunk],
-                                        }
-                                    )
-                                    cursor.register("_tmp_be_feat", pa_feat)
-                                    try:
-                                        cursor.execute(
-                                            """
-                                            INSERT INTO parsed_bulk_extractor_features (
-                                                _row_id, scanner, offset_str, feature, context, source_file
-                                            )
-                                            SELECT _row_id, scanner, offset_str, feature, context, source_file
-                                            FROM _tmp_be_feat;
-                                            """
-                                        )
-                                        inserted_fast = True
-                                    finally:
-                                        try:
-                                            cursor.unregister("_tmp_be_feat")
-                                        except Exception:
-                                            pass
-                                except Exception:
-                                    inserted_fast = False
-
-                            if not inserted_fast:
-                                numbered_feats = [(start_idx + i + 1, *r) for i, r in enumerate(chunk)]
-                                cursor.executemany(
-                                    """
-                                    INSERT INTO parsed_bulk_extractor_features (
-                                        _row_id, scanner, offset_str, feature, context, source_file
-                                    ) VALUES (?, ?, ?, ?, ?, ?);
-                                    """,
-                                    numbered_feats,
-                                )
-
-                    if histogram_rows:
-                        for start_idx in range(0, len(histogram_rows), _be_batch_size):
-                            chunk = histogram_rows[start_idx : start_idx + _be_batch_size]
-                            inserted_hist_fast = False
-                            if len(chunk) >= 500:
-                                try:
-                                    import pyarrow as pa
-
-                                    pa_hist = pa.table(
-                                        {
-                                            "_row_id": list(range(start_idx + 1, start_idx + len(chunk) + 1)),
-                                            "scanner": [r[0] for r in chunk],
-                                            "count": [int(r[1]) for r in chunk],
-                                            "feature": [r[2] for r in chunk],
-                                            "source_file": [r[3] for r in chunk],
-                                        }
-                                    )
-                                    cursor.register("_tmp_be_hist", pa_hist)
-                                    try:
-                                        cursor.execute(
-                                            """
-                                            INSERT INTO parsed_bulk_extractor_histograms (
-                                                _row_id, scanner, count, feature, source_file
-                                            )
-                                            SELECT _row_id, scanner, count, feature, source_file
-                                            FROM _tmp_be_hist;
-                                            """
-                                        )
-                                        inserted_hist_fast = True
-                                    finally:
-                                        try:
-                                            cursor.unregister("_tmp_be_hist")
-                                        except Exception:
-                                            pass
-                                except Exception:
-                                    inserted_hist_fast = False
-
-                            if not inserted_hist_fast:
-                                numbered_hists = [(start_idx + i + 1, *r) for i, r in enumerate(chunk)]
-                                cursor.executemany(
-                                    """
-                                    INSERT INTO parsed_bulk_extractor_histograms (
-                                        _row_id, scanner, count, feature, source_file
-                                    ) VALUES (?, ?, ?, ?, ?);
-                                    """,
-                                    numbered_hists,
-                                )
-
-                    self._upsert_registry_and_log(
-                        cursor=cursor,
-                        feat_count=len(feature_rows),
-                        hist_count=len(histogram_rows),
-                        command_executed=cmd_str,
-                        exit_code=exit_code,
-                        duration_ms=duration_ms,
-                        status=run_status,
-                        error_message=stderr_msg if exit_code != 0 else None,
-                    )
-                break
-            except Exception as be_db_exc:
-                err_low = str(be_db_exc).lower()
-                if _db_attempt < 3 and any(
-                    tok in err_low
-                    for tok in ("transactioncontext", "failed to commit", "device is not ready", "could not flush")
-                ):
-                    time.sleep(0.6 * (_db_attempt + 1))
-                    continue
-                raise
+        with self.db_manager.get_lock(self.case_id):
+            conn = self.db_manager.get_connection(self.case_id, read_only=False)
+            cursor = conn.cursor()
+            self._upsert_registry_and_log(
+                cursor=cursor,
+                feat_count=feature_count,
+                hist_count=histogram_count,
+                command_executed=cmd_str,
+                exit_code=exit_code,
+                duration_ms=duration_ms,
+                status=run_status,
+                error_message=stderr_msg if exit_code != 0 else None,
+                carved_count=carved_files_count,
+            )
 
         return {
             "status": run_status,
             "exit_code": exit_code,
             "binary_path": str(be_exe),
             "command": cmd,
+            "run_id": run_id,
+            "evidence_source": str(src),
+            "source_mode": source_mode,
             "output_dir": str(self.out_dir),
-            "features_ingested": len(feature_rows),
-            "histograms_ingested": len(histogram_rows),
-            "total_rows": len(feature_rows) + len(histogram_rows),
+            "features_ingested": feature_count,
+            "histograms_ingested": histogram_count,
+            "total_rows": feature_count + histogram_count,
             "carved_files": carved_files_count,
             "duration_ms": duration_ms,
         }

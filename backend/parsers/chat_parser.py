@@ -1228,6 +1228,8 @@ class ChatParser(BaseParser):
                         if not clean_txt:
                             continue
                         ts_dt = _parse_chat_timestamp(raw_time)
+                        if ts_dt is None:
+                            continue
                         att_val = str(raw_att or "").strip() or (links[0] if links else "")
                         inferred = "Skype" if "body_xml" in col_map or "convo_id" in col_map else app_name
                         records.append({

@@ -29,7 +29,7 @@ interface BulkExtractorWorkbenchProps {
   onInspectEntity?: (entityValue: string) => void;
 }
 
-type BulkMode = 'features' | 'histograms';
+type BulkMode = 'features' | 'histograms' | 'carved';
 
 const SCANNER_LABELS: Record<string, { label: string; color: string }> = {
   email: {
@@ -105,6 +105,8 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
   const [mode, setMode] = useState<BulkMode>('features');
   const [featuresResp, setFeaturesResp] = useState<TableDataResponse | null>(null);
   const [histogramsResp, setHistogramsResp] = useState<TableDataResponse | null>(null);
+  const [carvedResp, setCarvedResp] = useState<TableDataResponse | null>(null);
+  const [scannerBreakdown, setScannerBreakdown] = useState<Array<[string, number]>>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,6 +118,7 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
   const [copiedFeature, setCopiedFeature] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fetchGeneration = useRef(0);
   const leftPanel = useResizable({
     storageKey: 'wft_bulk_extractor_left_w',
     initialWidth: 260,
@@ -128,7 +131,9 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
   const activeTableName =
     mode === 'features'
       ? 'parsed_bulk_extractor_features'
-      : 'parsed_bulk_extractor_histograms';
+      : mode === 'histograms'
+        ? 'parsed_bulk_extractor_histograms'
+        : 'parsed_bulk_extractor_carved_files';
 
   const effectiveSearch = useMemo(() => {
     const parts = [globalSearch.trim(), localSearch.trim()].filter(Boolean);
@@ -137,59 +142,53 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
 
   const fetchData = useCallback(async () => {
     if (!caseId) return;
+    const generation = ++fetchGeneration.current;
     setIsLoading(true);
     setError(null);
     try {
       const colFilters: Record<string, unknown[]> = {};
-      if (selectedScanner !== 'ALL') {
-        colFilters.scanner = [selectedScanner];
-      }
-      const [featRes, histRes] = await Promise.all([
-        apiClient
-          .getTableData(caseId, 'parsed_bulk_extractor_features', {
-            limit: mode === 'features' ? pageSize : 500,
-            offset: mode === 'features' ? page * pageSize : 0,
-            search: mode === 'features' && effectiveSearch ? effectiveSearch : undefined,
-            column_filters: mode === 'features' && selectedScanner !== 'ALL' ? colFilters : undefined,
-          })
-          .catch((): TableDataResponse => ({
-            case_id: caseId,
-            table_name: 'parsed_bulk_extractor_features',
-            total_count: 0,
-            filtered_count: 0,
-            limit: pageSize,
-            offset: 0,
-            columns: [],
-            rows: [],
-          })),
-        apiClient
-          .getTableData(caseId, 'parsed_bulk_extractor_histograms', {
-            limit: mode === 'histograms' ? pageSize : 500,
-            offset: mode === 'histograms' ? page * pageSize : 0,
-            search: mode === 'histograms' && effectiveSearch ? effectiveSearch : undefined,
-            column_filters: mode === 'histograms' && selectedScanner !== 'ALL' ? colFilters : undefined,
-            sort_col: 'count',
-            sort_dir: 'DESC',
-          })
-          .catch((): TableDataResponse => ({
-            case_id: caseId,
-            table_name: 'parsed_bulk_extractor_histograms',
-            total_count: 0,
-            filtered_count: 0,
-            limit: pageSize,
-            offset: 0,
-            columns: [],
-            rows: [],
-          })),
+      if (selectedScanner !== 'ALL') colFilters.scanner = [selectedScanner];
+      const activeFilters = Object.keys(colFilters).length > 0 ? colFilters : undefined;
+      const [featRes, histRes, carvedRes, scannerValues] = await Promise.all([
+        apiClient.getTableData(caseId, 'parsed_bulk_extractor_features', {
+          limit: mode === 'features' ? pageSize : 1,
+          offset: mode === 'features' ? page * pageSize : 0,
+          search: mode === 'features' && effectiveSearch ? effectiveSearch : undefined,
+          column_filters: mode === 'features' ? activeFilters : undefined,
+        }),
+        apiClient.getTableData(caseId, 'parsed_bulk_extractor_histograms', {
+          limit: mode === 'histograms' ? pageSize : 1,
+          offset: mode === 'histograms' ? page * pageSize : 0,
+          search: mode === 'histograms' && effectiveSearch ? effectiveSearch : undefined,
+          column_filters: mode === 'histograms' ? activeFilters : undefined,
+          sort_col: 'count',
+          sort_dir: 'DESC',
+        }),
+        apiClient.getTableData(caseId, 'parsed_bulk_extractor_carved_files', {
+          limit: mode === 'carved' ? pageSize : 1,
+          offset: mode === 'carved' ? page * pageSize : 0,
+          search: mode === 'carved' && effectiveSearch ? effectiveSearch : undefined,
+          column_filters: mode === 'carved' ? activeFilters : undefined,
+        }),
+        apiClient.getDistinctColumnValues(caseId, activeTableName, 'scanner'),
       ]);
+      if (generation !== fetchGeneration.current) return;
       setFeaturesResp(featRes);
       setHistogramsResp(histRes);
+      setCarvedResp(carvedRes);
+      setScannerBreakdown(
+        scannerValues
+          .map((item) => [String(item.value || 'unknown').toLowerCase(), Number(item.count)] as [string, number])
+          .sort((a, b) => b[1] - a[1])
+      );
     } catch (err: any) {
-      setError(err?.message || 'Failed to load Bulk Extractor output');
+      if (generation === fetchGeneration.current) {
+        setError(err?.message || 'Failed to load Bulk Extractor output');
+      }
     } finally {
-      setIsLoading(false);
+      if (generation === fetchGeneration.current) setIsLoading(false);
     }
-  }, [caseId, mode, page, pageSize, effectiveSearch, selectedScanner]);
+  }, [caseId, mode, page, pageSize, effectiveSearch, selectedScanner, activeTableName]);
 
   useEffect(() => {
     setPage(0);
@@ -200,23 +199,12 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
     fetchData();
   }, [fetchData]);
 
-  const activeResp = mode === 'features' ? featuresResp : histogramsResp;
+  const activeResp = mode === 'features' ? featuresResp : mode === 'histograms' ? histogramsResp : carvedResp;
   const rows = activeResp?.rows || [];
-  const totalCount = activeResp?.total_count || 0;
+  const totalCount = activeResp?.filtered_count ?? activeResp?.total_count ?? 0;
   const totalFeaturesCount = featuresResp?.total_count || 0;
   const totalHistogramsCount = histogramsResp?.total_count || 0;
-
-  // Compute scanner list from available rows
-  const scannerBreakdown = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const sampleRows =
-      (mode === 'features' ? featuresResp?.rows : histogramsResp?.rows) || [];
-    for (const r of sampleRows) {
-      const sc = String(r.scanner || r.feature_type || 'unknown').toLowerCase();
-      counts[sc] = (counts[sc] || 0) + 1;
-    }
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  }, [mode, featuresResp?.rows, histogramsResp?.rows]);
+  const totalCarvedCount = carvedResp?.total_count || 0;
 
   const handleExportCsv = () => {
     if (!caseId) return;

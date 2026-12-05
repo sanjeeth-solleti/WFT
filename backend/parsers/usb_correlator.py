@@ -1036,7 +1036,11 @@ class USBDeviceCorrelator(BaseParser):
                 if target_dev is None:
                     for c_ser, cand_dev in correlated_map.items():
                         pip = (cand_dev.get("_parent_id_prefix") or "").lower()
-                        if (len(c_ser) >= 3 and f"#{c_ser.lower()}" in sk_low) or (pip and f"#{pip}" in sk_low):
+                        c_ser_low = f"#{c_ser.lower()}"
+                        if (
+                            len(c_ser) >= 3
+                            and (c_ser_low + "#" in sk_low or c_ser_low + "&" in sk_low)
+                        ) or (pip and f"#{pip}#" in sk_low):
                             target_dev = cand_dev
                             break
 

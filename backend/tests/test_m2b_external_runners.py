@@ -694,6 +694,7 @@ def test_bulk_extractor_missing_binary_graceful_skip(isolated_wft_env, tmp_path,
         "SELECT artifact_id, category, row_count FROM artifact_registry WHERE artifact_id LIKE 'bulk_extractor_%' ORDER BY artifact_id;"
     ).fetchall()
     assert reg_rows == [
+        ("bulk_extractor_carved_files", "REFINED RESULTS", 0),
         ("bulk_extractor_features", "REFINED RESULTS", 0),
         ("bulk_extractor_histograms", "REFINED RESULTS", 0),
     ]

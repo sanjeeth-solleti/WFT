@@ -15,7 +15,7 @@ from backend.config import register_case_dir
 from backend.db.engine import DEFAULT_DUCKDB_THREADS, DuckDBManager, init_case_db, scan_keywords_for_case
 from backend.db.schema import sync_artifact_registry_counts
 from backend.main import _SuppressDuplicate200Filter
-from backend.orchestrator.bulk_extractor_runner import BulkExtractorRunner
+from backend.orchestrator.bulk_extractor_runner import BulkExtractorRunner, _map_feature_offset
 from backend.orchestrator.normalizer import TimelineNormalizer
 from backend.orchestrator.pipeline import DEFAULT_MAX_WORKERS
 from backend.parsers.document_parser import DocumentParser
@@ -214,12 +214,13 @@ def test_32_thread_defaults_and_suppress_duplicate_200_log_filter() -> None:
     assert flt.filter(_make_record("/api/cases/case1/status", 200)) is False
 
 
-def test_ui_excludes_event_logs_from_artifacts_and_exposes_bulk_extractor_tab() -> None:
+def test_ui_includes_event_logs_in_artifacts_and_exposes_bulk_extractor_tab() -> None:
     """
     Requirement 2, 3 & 5:
     - TopNavBar Forensic Views dropdown includes 'bulkextractor' ('Bulk Extractor').
-    - SidebarTree CANONICAL_WFT_CATEGORIES and filtering exclude 'EVENT LOGS' and 'parsed_bulk_extractor_*'
-      from the Artifacts tab because both have dedicated tabs in the Forensic Views dropdown.
+    - SidebarTree includes 'EVENT LOGS' in CANONICAL_WFT_CATEGORIES (raw_evtx / view_evtx_* feed the
+      subview dedup predicate and the sidebar badge), while parsed_bulk_extractor_* stays excluded
+      because Bulk Extractor has a dedicated tab in the Forensic Views dropdown.
     - ProcessWizard navigates to Artifacts when starting processing from the Processing tab.
     """
     repo_root = Path(__file__).resolve().parents[2]
@@ -231,7 +232,8 @@ def test_ui_excludes_event_logs_from_artifacts_and_exposes_bulk_extractor_tab() 
     assert "id: 'bulkextractor'" in topnav_src
     assert "label: 'Bulk Extractor'" in topnav_src
     assert "<BulkExtractorWorkbench" in app_src
-    assert "normalizeWftCategory(a.category) !== 'EVENT LOGS'" in sidebar_src
+    assert "'EVENT LOGS'" in sidebar_src
+    assert "normalizeWftCategory(a.category) !== 'EVENT LOGS'" not in sidebar_src
     assert "a.table_name !== 'parsed_bulk_extractor_features'" in sidebar_src
     assert "onNavigateToExamine()" in wizard_src
 
@@ -397,3 +399,95 @@ def test_large_case_resilience_mft_cache_csv_fallback_regripper_timeout_and_hind
         DuckDBManager.close_connection(case_id)
 
 
+
+
+def test_bulk_extractor_streaming_evidence_mapping_and_carved_inventory(tmp_path: Path) -> None:
+    case_id = "test_be_streaming_mapping"
+    case_dir = (tmp_path / case_id).resolve()
+    evidence_dir = (tmp_path / "evidence").resolve()
+    evidence_dir.mkdir(parents=True)
+    out_dir = case_dir / "bulk_extractor_out"
+    carved_dir = out_dir / "jpeg"
+    carved_dir.mkdir(parents=True, exist_ok=True)
+    (carved_dir / "00004096-photo.jpg").write_bytes(b"\xff\xd8\xff\xe0test-carved-image\xff\xd9")
+    (out_dir / "email.txt").write_text(
+        "Users/Alice/notes.txt:4096-ZIP-0\talice@example.org\tFrom: alice@example.org\n"
+        "Users/Alice/notes.txt:8192\tbob@example.org\tFrom: bob@example.org\n",
+        encoding="utf-8",
+    )
+    (out_dir / "email_histogram.txt").write_text(
+        "n=1\talice@example.org\nn=1\tbob@example.org\n", encoding="utf-8"
+    )
+
+    register_case_dir(case_id, case_dir)
+    init_case_db(case_id)
+    try:
+        runner = BulkExtractorRunner(case_id=case_id, case_dir=case_dir)
+        runner._reset_output_tables()
+        feature_batches = []
+        histogram_batches = []
+        features, histograms, carved_count = runner.parse_output_directory(
+            out_dir,
+            enable_carving=True,
+            feature_batch_callback=lambda rows: feature_batches.append(list(rows)),
+            histogram_batch_callback=lambda rows: histogram_batches.append(list(rows)),
+            batch_size=1,
+            max_workers=2,
+        )
+        assert features == []
+        assert histograms == []
+        assert carved_count == 1
+        feature_rows = [row for batch in feature_batches for row in batch]
+        histogram_rows = [row for batch in histogram_batches for row in batch]
+        assert len(feature_rows) == 2
+        assert len(histogram_rows) == 2
+
+        runner._insert_feature_batch(0, feature_rows, evidence_dir, True, "directory", "run-test")
+        runner._insert_histogram_batch(0, histogram_rows, evidence_dir, "directory", "run-test")
+        assert runner._ingest_carved_inventory(evidence_dir, "directory", "run-test") == 1
+
+        with DuckDBManager.get_lock(case_id):
+            conn = DuckDBManager.get_connection(case_id, read_only=False)
+            feature_db_rows = conn.execute(
+                """
+                SELECT evidence_source, evidence_path, byte_offset, offset_chain, source_mode, run_id
+                FROM parsed_bulk_extractor_features ORDER BY _row_id;
+                """
+            ).fetchall()
+            assert feature_db_rows[0] == (
+                str(evidence_dir),
+                str(evidence_dir / "Users/Alice/notes.txt"),
+                4096,
+                "ZIP-0",
+                "directory",
+                "run-test",
+            )
+            assert feature_db_rows[1][2:4] == (8192, None)
+            assert conn.execute(
+                "SELECT COUNT(*) FROM parsed_bulk_extractor_histograms WHERE evidence_source = ? AND run_id = 'run-test';",
+                [str(evidence_dir)],
+            ).fetchone()[0] == 2
+            carved = conn.execute(
+                """
+                SELECT file_name, relative_path, extension, size_bytes, sha256, scanner,
+                       evidence_source, source_mode, run_id
+                FROM parsed_bulk_extractor_carved_files;
+                """
+            ).fetchone()
+            assert carved[:4] == (
+                "00004096-photo.jpg",
+                "jpeg/00004096-photo.jpg",
+                ".jpg",
+                len(b"\xff\xd8\xff\xe0test-carved-image\xff\xd9"),
+            )
+            assert carved[4] and len(carved[4]) == 64
+            assert carved[5:] == ("jpeg", str(evidence_dir), "directory", "run-test")
+
+        image_path, image_offset, image_chain = _map_feature_offset(
+            "1048576-ZIP-0", tmp_path / "disk.E01", False
+        )
+        assert image_path == str(tmp_path / "disk.E01")
+        assert image_offset == 1048576
+        assert image_chain == "ZIP-0"
+    finally:
+        DuckDBManager.close_connection(case_id)

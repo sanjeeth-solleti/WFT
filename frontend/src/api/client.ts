@@ -1367,9 +1367,19 @@ export const apiClient = {
     return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/folder-zip?folder_path=${encodeURIComponent(folderPath)}`;
   },
 
-  getTableExportCsvUrl(caseId: string, tableName: string, search?: string): string {
-    const q = search ? `?search=${encodeURIComponent(search)}` : '';
-    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/table/${encodeURIComponent(tableName)}/export/csv${q}`;
+  getTableExportCsvUrl(
+    caseId: string,
+    tableName: string,
+    search?: string,
+    columnFilters?: Record<string, unknown[]>
+  ): string {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (columnFilters && Object.keys(columnFilters).length > 0) {
+      params.set('column_filters', JSON.stringify(columnFilters));
+    }
+    const query = params.toString();
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/table/${encodeURIComponent(tableName)}/export/csv${query ? `?${query}` : ''}`;
   },
 
   saveToFolder(

@@ -4762,7 +4762,7 @@ class TimelineNormalizer:
         ft_c = self._pick_col(cols, "feature_type", "scanner")
         fv_c = self._pick_col(cols, "feature_value", "feature")
         ts_c = self._pick_col(cols, "timestamp_utc")
-        src_c = self._pick_col(cols, "source_file", "forensic_path")
+        src_c = self._pick_col(cols, "evidence_path", "evidence_source", "source_file", "forensic_path")
         if not fv_c:
             return (0, 0)
         fv_e = f'TRIM(CAST("{fv_c}" AS VARCHAR))'

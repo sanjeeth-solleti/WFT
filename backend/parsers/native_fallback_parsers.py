@@ -2101,7 +2101,19 @@ class NativeFallbackParser(BaseParser):
 
         for slog in sync_logs:
             try:
-                text = slog.read_text(encoding="utf-8-sig", errors="replace")
+                try:
+                    slog_size = slog.stat().st_size
+                except OSError:
+                    slog_size = 0
+                if slog_size > 64 * 1024 * 1024:
+                    with open(slog, "rb") as fh:
+                        text = fh.read(64 * 1024 * 1024).decode("utf-8-sig", errors="replace")
+                    self._log(
+                        f"Google Drive sync log truncated to 64MB for parsing: {slog.name}",
+                        "WARNING",
+                    )
+                else:
+                    text = slog.read_text(encoding="utf-8-sig", errors="replace")
                 m_em = email_re.search(text)
                 src_disp = self.resolve_evidence_path(slog)
                 discovered_account = m_em.group(1) if m_em else self._derive_user_from_path_str(src_disp)

@@ -1031,6 +1031,17 @@ class EmailParser(BaseParser):
                     attachment_records=attachment_records,
                     att_prefix=f"mbox_{idx + 1}_att",
                 )
+                if not any(
+                    [
+                        rec.get("sender"),
+                        rec.get("recipients"),
+                        rec.get("subject"),
+                        rec.get("body_snippet"),
+                        rec.get("attachments_count"),
+                        rec.get("message_id"),
+                    ]
+                ):
+                    continue
                 records.append(rec)
         except Exception as ex:
             self._log(f"Failed to parse .mbox file {file_path.name}: {ex}", "WARNING")
@@ -1556,6 +1567,8 @@ class EmailParser(BaseParser):
                             except Exception:
                                 continue
 
+                        if not any([sender, recipients, subject, snippet, saved_attachments, msg_id]):
+                            continue
                         records.append(
                             self._build_email_record(
                                 email_format=ext_fmt,

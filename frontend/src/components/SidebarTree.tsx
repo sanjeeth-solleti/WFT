@@ -54,6 +54,7 @@ export const CANONICAL_WFT_CATEGORIES = [
   'CLOUD',
   'MEDIA',
   'DOCUMENTS',
+  'EVENT LOGS',
   'OPERATING SYSTEM',
   'MALWARE & YARA',
 ] as const;
@@ -236,14 +237,11 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
     }));
   };
 
-  // Event Logs and Bulk Extractor have dedicated tabs in the Forensic Views dropdown,
+  // Bulk Extractor and Documents have dedicated tabs in the Forensic Views dropdown,
   // so they are excluded from the Artifacts sidebar tree.
   const allPopulated = (registryData?.artifacts || []).filter(
     (a) =>
       a.row_count > 0 &&
-      normalizeWftCategory(a.category) !== 'EVENT LOGS' &&
-      a.table_name !== 'raw_evtx' &&
-      !a.table_name.startsWith('view_evtx_') &&
       a.table_name !== 'view_documents' &&
       a.artifact_id !== 'view_documents' &&
       a.table_name !== 'parsed_documents_metadata' &&

@@ -577,7 +577,8 @@ MASTER_ARTIFACT_CATALOG: List[Dict[str, Any]] = [
         "table_name": "parsed_bulk_extractor_features",
         "source_tool": "bulk_extractor",
         "ddl": """CREATE TABLE IF NOT EXISTS parsed_bulk_extractor_features (
-            _row_id BIGINT, scanner VARCHAR, offset_str VARCHAR, feature VARCHAR, context VARCHAR, source_file VARCHAR
+            _row_id BIGINT, scanner VARCHAR, offset_str VARCHAR, feature VARCHAR, context VARCHAR, source_file VARCHAR,
+            evidence_source VARCHAR, evidence_path VARCHAR, byte_offset BIGINT, offset_chain VARCHAR, source_mode VARCHAR, run_id VARCHAR
         );"""
     },
     {
@@ -587,7 +588,19 @@ MASTER_ARTIFACT_CATALOG: List[Dict[str, Any]] = [
         "table_name": "parsed_bulk_extractor_histograms",
         "source_tool": "bulk_extractor",
         "ddl": """CREATE TABLE IF NOT EXISTS parsed_bulk_extractor_histograms (
-            _row_id BIGINT, scanner VARCHAR, count BIGINT, feature VARCHAR, source_file VARCHAR
+            _row_id BIGINT, scanner VARCHAR, count BIGINT, feature VARCHAR, source_file VARCHAR,
+            evidence_source VARCHAR, source_mode VARCHAR, run_id VARCHAR
+        );"""
+    },
+    {
+        "artifact_id": "bulk_extractor_carved_files",
+        "category": "REFINED RESULTS",
+        "display_name": "Bulk Extractor Carved Files",
+        "table_name": "parsed_bulk_extractor_carved_files",
+        "source_tool": "bulk_extractor",
+        "ddl": """CREATE TABLE IF NOT EXISTS parsed_bulk_extractor_carved_files (
+            _row_id BIGINT, file_name VARCHAR, carved_path VARCHAR, relative_path VARCHAR, extension VARCHAR,
+            size_bytes BIGINT, sha256 VARCHAR, scanner VARCHAR, evidence_source VARCHAR, source_mode VARCHAR, run_id VARCHAR
         );"""
     },
     # -------------------------------------------------------------------------
@@ -3339,6 +3352,15 @@ def init_schema(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) 
             "ALTER TABLE vfs_shadow_copies ADD COLUMN IF NOT EXISTS staged_prefix VARCHAR;",
             "ALTER TABLE vfs_shadow_copies ADD COLUMN IF NOT EXISTS files_staged INTEGER;",
             "ALTER TABLE vfs_shadow_copies ADD COLUMN IF NOT EXISTS status VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS evidence_source VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS evidence_path VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS byte_offset BIGINT;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS offset_chain VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS source_mode VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_features ADD COLUMN IF NOT EXISTS run_id VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS evidence_source VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS source_mode VARCHAR;",
+            "ALTER TABLE parsed_bulk_extractor_histograms ADD COLUMN IF NOT EXISTS run_id VARCHAR;",
             "ALTER TABLE parsed_carved_files ADD COLUMN IF NOT EXISTS offset_bytes BIGINT;",
             "ALTER TABLE parsed_carved_files ADD COLUMN IF NOT EXISTS carved_rel_path VARCHAR;",
             "ALTER TABLE parsed_carved_files ADD COLUMN IF NOT EXISTS source_region VARCHAR;",

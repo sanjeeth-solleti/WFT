@@ -35,7 +35,7 @@ from backend.security import (
 )
 from fastapi import BackgroundTasks, Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.config import (
@@ -5250,40 +5250,51 @@ def export_table_csv(
     end_time: Optional[str] = Query(None),
     tags: Optional[str] = Query(None),
     bookmarked_only: bool = Query(False),
+    column_filters: Optional[str] = Query(None),
 ):
     eff_table = table_name if table_name is not None else table
     clean_tbl = _validate_existing_table_or_raise(case_id, eff_table)
-
-    paginated = _query_table_paginated_safe(
-        case_id=case_id,
-        clean_table=clean_tbl,
-        limit=1_000_000,
-        offset=0,
-        search=search or "",
-        start_time=start_time,
-        end_time=end_time,
-        date_from=date_from,
-        date_to=date_to,
-        keywords=keywords,
-        tags=tags,
-        bookmarked_only=bookmarked_only,
-    )
-    cols = paginated["columns"]
+    cols = get_table_columns(case_id, clean_tbl, read_only=case_id not in _running_cases)
 
     import csv
     import io
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(cols)
-    for r_dict in paginated["rows"]:
-        writer.writerow([serialize_db_value(r_dict.get(c)) for c in cols])
 
-    csv_bytes = output.getvalue().encode("utf-8")
-    headers = {
-        "Content-Disposition": f'attachment; filename="{clean_tbl}_export.csv"',
-        "Content-Length": str(len(csv_bytes)),
-    }
-    return Response(content=csv_bytes, media_type="text/csv", headers=headers)
+    def _stream_csv():
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(cols)
+        yield output.getvalue()
+        offset = 0
+        batch_size = 5000
+        while True:
+            output.seek(0)
+            output.truncate(0)
+            paginated = _query_table_paginated_safe(
+                case_id=case_id,
+                clean_table=clean_tbl,
+                limit=batch_size,
+                offset=offset,
+                search=search or "",
+                start_time=start_time,
+                end_time=end_time,
+                date_from=date_from,
+                date_to=date_to,
+                keywords=keywords,
+                tags=tags,
+                bookmarked_only=bookmarked_only,
+                column_filters=column_filters,
+            )
+            rows = paginated["rows"]
+            for row in rows:
+                writer.writerow([serialize_db_value(row.get(column)) for column in cols])
+            if rows:
+                yield output.getvalue()
+            if len(rows) < batch_size:
+                break
+            offset += len(rows)
+
+    headers = {"Content-Disposition": f'attachment; filename="{clean_tbl}_export.csv"'}
+    return StreamingResponse(_stream_csv(), media_type="text/csv", headers=headers)
 
 
 @app.get("/api/cases/{case_id}/table/{table_name}/export/json", summary="Export table to downloadable JSON")
