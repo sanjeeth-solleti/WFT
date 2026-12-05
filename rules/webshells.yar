@@ -69,6 +69,8 @@ rule Webshell_ASP_NET_IIS {
         $eval1 = "eval(Request.Item[" ascii wide nocase
         $eval2 = "eval(Request.Form[" ascii wide nocase
         $eval3 = "eval(Request[" ascii wide nocase
+        $eval4 = "execute(request" ascii wide nocase
+        $eval5 = "ExecuteGlobal(Request" ascii wide nocase
         $exec1 = "ProcessStartInfo" ascii wide
         $exec2 = "System.Diagnostics.Process" ascii wide
         $shell1 = "cmd.exe" ascii wide nocase

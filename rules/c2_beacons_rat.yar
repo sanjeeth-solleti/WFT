@@ -182,3 +182,17 @@ rule RAT_Remcos_AgentTesla {
             ($cor and $a2 and$a3 and $a4 and$a5)
         )
 }
+
+rule RAT_NanoCore_Client {
+    meta:
+        description = "Detects NanoCore RAT client builds via its distinctive plugin host namespace"
+        author = "WFT Enterprise DFIR Suite"
+        severity = "Critical"
+        mitre_attack = "T1219"
+        category = "RAT & Stealers"
+    strings:
+        $nc1 = "NanoCore.ClientPluginHost" ascii wide
+        $nc2 = "NanoCore.Network.Communication" ascii wide
+    condition:
+        _wft_c2_is_pe and filesize < 15MB and any of ($nc*)
+}

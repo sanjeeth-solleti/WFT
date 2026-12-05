@@ -283,7 +283,7 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
   const totalHits = activeList.reduce((sum, k) => sum + (k.hit_count || 0), 0);
 
   const content = (
-    <div className="flex flex-col h-full font-sans text-xs text-[#0f172a] dark:text-[#f8fafc] bg-white dark:bg-[#1e293b]">
+    <div className="flex flex-col h-full font-sans text-xs text-ink bg-panel">
       {/* Notifications / Errors */}
       {error && (
         <div className="mx-4 mt-3 p-2.5 rounded badge-status-error text-xs flex items-center justify-between">
@@ -305,15 +305,15 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
       )}
 
       {/* Top Input & Upload Controls Card */}
-      <div className="p-4 grid grid-cols-1 content-start auto-rows-max items-start md:grid-cols-2 gap-4 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f1f5f9] dark:bg-[#0f172a] shrink-0">
+      <div className="p-4 grid grid-cols-1 content-start auto-rows-max items-start md:grid-cols-2 gap-4 border-b border-line bg-app shrink-0">
         {/* Option 1: File Upload */}
-        <div className="p-3.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] shadow-2xs flex flex-col justify-between">
+        <div className="p-3.5 rounded border border-line bg-panel shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 font-bold text-[#0f172a] dark:text-[#f8fafc] mb-1">
-              <Upload className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+            <div className="flex items-center gap-2 font-bold text-ink mb-1">
+              <Upload className="w-4 h-4 text-accent" />
               <span className="text-sm">Import Keyword List</span>
             </div>
-            <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mb-3">
+            <p className="text-[11.5px] text-dim dark:text-dim mb-3">
               Upload a newline-separated <code>.txt</code> or comma-separated <code>.csv</code> keyword/IOC file.
             </p>
           </div>
@@ -329,16 +329,16 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#cbd5e1] dark:border-[#334155] font-semibold text-xs shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink border border-line font-semibold text-xs shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
             >
               {isUploading ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin text-[#0284c7]" />
+                  <Loader2 className="w-4 h-4 animate-spin text-accent" />
                   <span>Uploading & Scanning Case...</span>
                 </>
               ) : (
                 <>
-                  <FileSpreadsheet className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+                  <FileSpreadsheet className="w-4 h-4 text-accent" />
                   <span>Choose .txt or .csv File...</span>
                 </>
               )}
@@ -347,13 +347,13 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
         </div>
 
         {/* Option 2: Manual Add */}
-        <div className="p-3.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] shadow-2xs flex flex-col justify-between">
+        <div className="p-3.5 rounded border border-line bg-panel shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 font-bold text-[#0f172a] dark:text-[#f8fafc] mb-1">
-              <Plus className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+            <div className="flex items-center gap-2 font-bold text-ink mb-1">
+              <Plus className="w-4 h-4 text-accent" />
               <span className="text-sm">Add Specific Keyword</span>
             </div>
-            <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mb-2">
+            <p className="text-[11.5px] text-dim dark:text-dim mb-2">
               Add individual IOC string or regular expression pattern.
             </p>
           </div>
@@ -365,12 +365,12 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                 value={newKeyword}
                 onChange={(e) => setNewKeyword(e.target.value)}
                 placeholder="e.g. mimikatz, evil.exe, powershell -enc..."
-                className="flex-1 bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] focus:border-[#0284c7] rounded px-2.5 py-1.5 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 focus:outline-none font-mono"
+                className="flex-1 bg-inset border border-line focus:border-accent rounded px-2.5 py-1.5 text-xs text-ink placeholder-slate-400 focus:outline-none font-mono"
               />
               <button
                 type="submit"
                 disabled={!newKeyword.trim() || isAdding}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold text-xs border border-[#0369a1] shadow-2xs transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-btn hover:bg-btnh text-white font-semibold text-xs border border-btnh shadow-2xs transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
               >
                 {isAdding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                 <span>Add Keyword</span>
@@ -378,22 +378,22 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
-              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-400">
+              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-dim dark:text-dim">
                 <input
                   type="checkbox"
                   checked={isRegex}
                   onChange={(e) => setIsRegex(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] focus:ring-0 cursor-pointer"
+                  className="w-3.5 h-3.5 rounded border-line text-accent focus:ring-0 cursor-pointer"
                 />
                 <span>Treat as Regular Expression (Regex Pattern)</span>
               </label>
 
-              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-400">
+              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-dim dark:text-dim">
                 <input
                   type="checkbox"
                   checked={caseSensitive}
                   onChange={(e) => setCaseSensitive(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] focus:ring-0 cursor-pointer"
+                  className="w-3.5 h-3.5 rounded border-line text-accent focus:ring-0 cursor-pointer"
                 />
                 <span>Case Sensitive Match</span>
               </label>
@@ -403,10 +403,10 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
       </div>
 
       {/* Keywords Table Header & Search Filter */}
-      <div className="px-4 py-2.5 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between gap-3 shrink-0">
+      <div className="px-4 py-2.5 bg-panel border-b border-line flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2">
-          <Hash className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
-          <span className="font-bold text-xs uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc]">
+          <Hash className="w-4 h-4 text-accent" />
+          <span className="font-bold text-xs uppercase tracking-wider text-ink">
             {localStagingMode
               ? `Staged Keyword List (${activeList.length} Staged for Case Run)`
               : `Keyword List (${activeList.length} Defined, ${totalHits.toLocaleString()} Hits)`}
@@ -421,12 +421,12 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
               value={tableSearch}
               onChange={(e) => setTableSearch(e.target.value)}
               placeholder="Filter list..."
-              className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] focus:border-[#0284c7] rounded pl-7 pr-6 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 focus:outline-none"
+              className="w-full bg-inset border border-line focus:border-accent rounded pl-7 pr-6 py-1 text-xs text-ink placeholder-slate-400 focus:outline-none"
             />
             {tableSearch && (
               <button
                 onClick={() => setTableSearch('')}
-                className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="absolute right-2 top-1.5 text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer"
               >
                 ✕
               </button>
@@ -439,7 +439,7 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                 type="button"
                 onClick={handleRunKeywordScan}
                 disabled={isScanning || isLoading}
-                className="px-2.5 py-1 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold border border-[#0369a1] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                className="px-2.5 py-1 rounded bg-btn hover:bg-btnh text-white text-xs font-semibold border border-btnh flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
                 title="Re-scan all case evidence for configured keywords"
               >
                 {isScanning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3 fill-current" />}
@@ -449,14 +449,14 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                 type="button"
                 onClick={loadKeywords}
                 disabled={isLoading}
-                className="p-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                className="p-1.5 rounded border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-dim dark:text-ink/80 transition-colors cursor-pointer"
                 title="Refresh Hit Counts"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} />
               </button>
             </>
           ) : (
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+            <span className="text-[11px] text-dim dark:text-dim italic">
               Staged keywords will be scanned automatically during Case Processing.
             </span>
           )}
@@ -464,20 +464,20 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
       </div>
 
       {/* Scrollable Keyword Table */}
-      <div className="flex-1 overflow-y-auto p-4 bg-[#f8fafc] dark:bg-[#0f172a]">
+      <div className="flex-1 overflow-y-auto p-4 bg-inset">
         {isLoading && activeList.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-slate-400 gap-2">
-            <Loader2 className="w-6 h-6 animate-spin text-[#0284c7]" />
+            <Loader2 className="w-6 h-6 animate-spin text-accent" />
             <span>Loading keywords...</span>
           </div>
         ) : filteredKeywords.length === 0 ? (
-          <div className="p-8 text-center text-slate-500 border border-dashed border-[#cbd5e1] dark:border-[#334155] rounded">
+          <div className="p-8 text-center text-dim border border-dashed border-line rounded">
             {tableSearch ? (
               <p>No keywords match "{tableSearch}".</p>
             ) : (
               <div>
                 <FileText className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                <p className="font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                <p className="font-semibold text-dim dark:text-dim mb-1">
                   No keyword lists configured for this case yet.
                 </p>
                 <p className="text-[11px] text-slate-400">
@@ -487,10 +487,10 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
             )}
           </div>
         ) : (
-          <div className="border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden shadow-2xs bg-white dark:bg-[#1e293b]">
+          <div className="border border-line rounded overflow-hidden shadow-2xs bg-panel">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-400 font-semibold font-mono">
+                <tr className="bg-app border-b border-line text-[11px] uppercase tracking-wider text-dim dark:text-dim font-semibold font-mono">
                   <th className="py-2.5 px-3">Keyword / Pattern</th>
                   <th className="py-2.5 px-3">Type</th>
                   <th className="py-2.5 px-3">Source List</th>
@@ -499,7 +499,7 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                   <th className="py-2.5 px-3 text-center w-16">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155] font-mono text-[11.5px]">
+              <tbody className="divide-y divide-line font-mono text-[11.5px]">
                 {filteredKeywords.map((kw) => {
                   const isFiltered = selectedKeywordFilters.includes(kw.keyword);
                   const isDeleting = deletingId === kw.keyword_id;
@@ -507,20 +507,20 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                   return (
                     <tr
                       key={kw.keyword_id}
-                      className="hover:bg-slate-50 dark:hover:bg-[#334155]/40 transition-colors"
+                      className="hover:bg-panel2/40 transition-colors"
                     >
-                      <td className="py-2.5 px-3 font-semibold text-[#0f172a] dark:text-[#f8fafc] max-w-xs truncate">
+                      <td className="py-2.5 px-3 font-semibold text-ink max-w-xs truncate">
                         <span title={kw.keyword}>{kw.keyword}</span>
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <span className="text-[10px] font-sans px-2 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 font-semibold">
+                        <span className="text-[10px] font-sans px-2 py-0.5 rounded border border-line bg-white dark:bg-app text-ink dark:text-ink/80 font-semibold">
                           {kw.is_regex ? 'Regex' : 'Exact String'}
                           {kw.case_sensitive ? ' (Aa)' : ''}
                         </span>
                       </td>
 
-                      <td className="py-2.5 px-3 font-sans text-slate-500 dark:text-slate-400 text-xs">
+                      <td className="py-2.5 px-3 font-sans text-dim dark:text-dim text-xs">
                         {kw.source_file || 'Manual'}
                       </td>
 
@@ -529,7 +529,7 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                           className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                             kw.hit_count > 0
                               ? 'badge-status-success'
-                              : 'bg-slate-100 dark:bg-[#0f172a] text-slate-500 border border-[#cbd5e1] dark:border-[#334155]'
+                              : 'bg-inset dark:bg-app text-dim border border-line'
                           }`}
                         >
                           {kw.hit_count.toLocaleString()} hits
@@ -542,8 +542,8 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                             onClick={() => onToggleKeywordFilter(kw.keyword)}
                             className={`p-1 rounded text-xs transition-colors cursor-pointer border ${
                               isFiltered
-                                ? 'bg-[#0284c7] text-white border-[#0369a1] font-bold'
-                                : 'bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-slate-600 dark:text-slate-300'
+                                ? 'bg-btn text-white border-btnh font-bold'
+                                : 'bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 border-line text-dim dark:text-ink/80'
                             }`}
                             title={isFiltered ? 'Active filter' : 'Filter by this keyword'}
                           >
@@ -589,20 +589,20 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[85vh] bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-[#0f172a] dark:text-[#f8fafc]"
+        className="w-full max-w-4xl max-h-[85vh] bg-panel border border-line rounded shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-ink"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Top Header */}
-        <div className="h-14 px-5 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+        <div className="h-14 px-5 bg-app border-b border-line flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] dark:text-[#38bdf8]">
+            <div className="p-2 rounded bg-panel border border-line text-accent">
               <Hash className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc] tracking-wide uppercase">
+              <h2 className="font-bold text-sm text-ink tracking-wide uppercase">
                 WFT Keyword Lists Manager
               </h2>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+              <span className="text-[11px] text-dim dark:text-dim font-mono">
                 Case: {caseId}
               </span>
             </div>
@@ -610,7 +610,7 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-[#334155] text-slate-500 hover:text-[#0f172a] dark:hover:text-white transition-colors cursor-pointer"
+            className="p-1.5 rounded hover:bg-line2 dark:hover:bg-panel2 text-dim hover:text-ink transition-colors cursor-pointer"
             title="Close"
           >
             <X className="w-5 h-5" />
@@ -621,13 +621,13 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
         <div className="flex-1 overflow-hidden flex flex-col">{content}</div>
 
         {/* Modal Footer */}
-        <div className="px-5 py-3 bg-[#f1f5f9] dark:bg-[#0f172a] border-t border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="px-5 py-3 bg-app border-t border-line flex items-center justify-between shrink-0">
+          <span className="text-[11px] text-dim dark:text-dim">
             Keywords are continuously indexed against evidence across all artifact tables.
           </span>
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-semibold text-xs transition-colors cursor-pointer"
+            className="px-4 py-2 rounded bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 border border-line text-ink font-semibold text-xs transition-colors cursor-pointer"
           >
             Close
           </button>

@@ -165,19 +165,19 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[100000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 select-none animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded shadow-2xl w-full max-w-4xl h-[720px] max-h-[92vh] flex flex-col overflow-hidden text-[#0f172a] dark:text-[#f8fafc] font-sans">
+      <div className="bg-panel border border-line rounded shadow-2xl w-full max-w-4xl h-[720px] max-h-[92vh] flex flex-col overflow-hidden text-ink font-sans">
         {/* Header */}
-        <div className="h-12 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] px-4 flex items-center justify-between shrink-0">
+        <div className="h-12 bg-app border-b border-line px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             {mode === 'file' ? (
-              <Disc className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+              <Disc className="w-4 h-4 text-accent" />
             ) : (
-              <FolderOpen className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+              <FolderOpen className="w-4 h-4 text-accent" />
             )}
             <span className="font-bold text-sm tracking-wide">
               {modalTitle}
             </span>
-            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] dark:text-[#38bdf8] font-bold">
+            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-panel border border-line text-accent font-bold">
               {mode === 'file' ? 'Disk Image Mode' : 'Folder Mode'}
             </span>
           </div>
@@ -185,7 +185,7 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 hover:bg-slate-200 dark:hover:bg-[#334155] rounded text-slate-500 hover:text-[#0f172a] dark:hover:text-white transition-colors cursor-pointer"
+            className="p-1 hover:bg-line2 dark:hover:bg-panel2 rounded text-dim hover:text-ink transition-colors cursor-pointer"
             title="Close"
           >
             <X className="w-4 h-4" />
@@ -193,12 +193,12 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
         </div>
 
         {/* Address & Navigation Bar */}
-        <div className="p-2.5 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center gap-2 shrink-0">
+        <div className="p-2.5 bg-panel border-b border-line flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleNavigateUp}
             disabled={parentPath === null || isLoading}
-            className="p-1.5 bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] disabled:opacity-40 rounded border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 transition-colors cursor-pointer shrink-0"
+            className="p-1.5 bg-white dark:bg-app hover:bg-panel2 disabled:opacity-40 rounded border border-line text-ink dark:text-ink/80 transition-colors cursor-pointer shrink-0"
             title="Go up to parent directory"
           >
             <ArrowUp className="w-4 h-4" />
@@ -208,10 +208,10 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
             type="button"
             onClick={() => loadDirectory(currentPath)}
             disabled={isLoading}
-            className="p-1.5 bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] disabled:opacity-40 rounded border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 transition-colors cursor-pointer shrink-0"
+            className="p-1.5 bg-white dark:bg-app hover:bg-panel2 disabled:opacity-40 rounded border border-line text-ink dark:text-ink/80 transition-colors cursor-pointer shrink-0"
             title="Refresh current directory"
           >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-accent' : ''}`} />
           </button>
 
           <form onSubmit={handleAddressSubmit} className="flex-1 flex items-center gap-1.5">
@@ -224,12 +224,12 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                   setAddressInput(e.target.value);
                 }}
                 placeholder="Type or paste Windows path (e.g. C:\Forensics or D:\Evidence)"
-                className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] focus:border-[#0284c7] rounded px-3 py-1.5 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:outline-none"
+                className="w-full bg-inset border border-line focus:border-accent rounded px-3 py-1.5 text-xs text-ink font-mono focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="px-3 py-1.5 bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] dark:text-[#38bdf8] rounded text-xs font-semibold cursor-pointer shrink-0"
+              className="px-3 py-1.5 bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 border border-line text-accent rounded text-xs font-semibold cursor-pointer shrink-0"
             >
               Go
             </button>
@@ -239,10 +239,10 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
         {/* Explorer Body: Left Sidebar + Right Files List */}
         <div className="flex-1 flex overflow-hidden">
           {/* Left Sidebar: Quick Access & Drives */}
-          <div className="w-56 bg-[#f1f5f9] dark:bg-[#0f172a] border-r border-[#cbd5e1] dark:border-[#334155] flex flex-col p-3 space-y-4 shrink-0 overflow-y-auto">
+          <div className="w-56 bg-app border-r border-line flex flex-col p-3 space-y-4 shrink-0 overflow-y-auto">
             {/* Quick Access */}
             <div className="space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono px-2 py-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-dim dark:text-dim font-mono px-2 py-1">
                 Quick Access
               </div>
               <div className="space-y-0.5">
@@ -263,11 +263,11 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                       onClick={() => loadDirectory(item.path)}
                       className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0284c7] dark:text-[#38bdf8] font-semibold border border-[#0284c7] dark:border-[#38bdf8]'
-                          : 'text-[#0f172a] dark:text-slate-300 hover:bg-white dark:hover:bg-[#1e293b]'
+                          ? 'bg-sel text-accent font-semibold border border-accent'
+                          : 'text-[#0f172a] dark:text-ink/80 hover:bg-panel'
                       }`}
                     >
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#0284c7] dark:text-[#38bdf8]' : 'text-slate-400'}`} />
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-accent' : 'text-slate-400'}`} />
                       <span className="truncate">{item.name}</span>
                     </button>
                   );
@@ -277,7 +277,7 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
 
             {/* Logical Drives */}
             <div className="space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono px-2 py-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-dim dark:text-dim font-mono px-2 py-1">
                 Drives & Storage
               </div>
               <div className="space-y-0.5">
@@ -290,11 +290,11 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                       onClick={() => loadDirectory(d.path)}
                       className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0284c7] dark:text-[#38bdf8] font-semibold border border-[#0284c7] dark:border-[#38bdf8]'
-                          : 'text-[#0f172a] dark:text-slate-300 hover:bg-white dark:hover:bg-[#1e293b]'
+                          ? 'bg-sel text-accent font-semibold border border-accent'
+                          : 'text-[#0f172a] dark:text-ink/80 hover:bg-panel'
                       }`}
                     >
-                      <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#0284c7] dark:text-[#38bdf8]' : 'text-slate-400'}`} />
+                      <HardDrive className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-accent' : 'text-slate-400'}`} />
                       <span className="font-mono font-medium">{d.name}</span>
                       <span className="text-[10px] text-slate-400 ml-auto font-sans">Drive</span>
                     </button>
@@ -305,9 +305,9 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
           </div>
 
           {/* Right Main List Pane */}
-          <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1e293b]">
+          <div className="flex-1 flex flex-col overflow-hidden bg-panel">
             {/* Filter / Search Bar */}
-            <div className="p-2 border-b border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] flex items-center justify-between gap-3 shrink-0">
+            <div className="p-2 border-b border-line bg-panel flex items-center justify-between gap-3 shrink-0">
               <div className="relative flex-1 max-w-xs">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                 <input
@@ -315,13 +315,13 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder="Filter current view..."
-                  className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-8 pr-3 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 focus:outline-none focus:border-[#0284c7]"
+                  className="w-full bg-inset border border-line rounded pl-8 pr-3 py-1 text-xs text-ink placeholder-slate-400 focus:outline-none focus:border-accent"
                 />
                 {searchTerm && (
                   <button
                     type="button"
                     onClick={() => setSearchTerm('')}
-                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    className="absolute right-2 top-2 text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -335,8 +335,8 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                     onClick={() => setShowImagesOnly(true)}
                     className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
                       showImagesOnly
-                        ? 'bg-[#0284c7] text-white border border-[#0369a1]'
-                        : 'bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155]'
+                        ? 'bg-btn text-white border border-btnh'
+                        : 'bg-white dark:bg-app text-ink dark:text-ink/80 border border-line'
                     }`}
                   >
                     Images & Archives
@@ -346,8 +346,8 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                     onClick={() => setShowImagesOnly(false)}
                     className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
                       !showImagesOnly
-                        ? 'bg-[#0284c7] text-white border border-[#0369a1]'
-                        : 'bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155]'
+                        ? 'bg-btn text-white border border-btnh'
+                        : 'bg-white dark:bg-app text-ink dark:text-ink/80 border border-line'
                     }`}
                   >
                     All Files
@@ -367,14 +367,14 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
             {/* File & Folder Table */}
             <div className="flex-1 overflow-y-auto">
               {isLoading ? (
-                <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-2">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#0284c7]" />
+                <div className="h-full flex flex-col items-center justify-center text-dim gap-2">
+                  <Loader2 className="w-6 h-6 animate-spin text-accent" />
                   <span className="text-xs font-mono">Reading files...</span>
                 </div>
               ) : filteredEntries.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-slate-500 p-8 text-center">
+                <div className="h-full flex flex-col items-center justify-center text-dim p-8 text-center">
                   <FolderOpen className="w-8 h-8 text-slate-400 mb-2" />
-                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">No matching files or folders found</div>
+                  <div className="text-xs font-medium text-dim dark:text-ink/80">No matching files or folders found</div>
                   <div className="text-[11px] text-slate-400 mt-1">
                     {mode === 'file' && showImagesOnly
                       ? 'No disk images (.E01, .VHDX, .VMDK, .RAW, .ISO) in this folder. Toggle "All Files" above if needed.'
@@ -383,14 +383,14 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                 </div>
               ) : (
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] text-[11px] text-slate-600 dark:text-slate-400 sticky top-0 z-10 font-mono">
+                  <thead className="bg-app border-b border-line text-[11px] text-dim dark:text-dim sticky top-0 z-10 font-mono">
                     <tr>
                       <th className="py-2 px-3 font-semibold">Name</th>
                       <th className="py-2 px-3 font-semibold w-28">Type</th>
                       <th className="py-2 px-3 font-semibold w-24 text-right">Size</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155] font-sans">
+                  <tbody className="divide-y divide-line font-sans">
                     {filteredEntries.map((entry) => {
                       const isSelected = selectedItemPath === entry.path;
                       const isImageFile = entry.is_image;
@@ -400,16 +400,16 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
 
                       if (entry.is_drive) {
                         Icon = HardDrive;
-                        iconColor = 'text-[#0284c7] dark:text-[#38bdf8]';
+                        iconColor = 'text-accent';
                       } else if (entry.is_dir) {
                         Icon = Folder;
-                        iconColor = 'text-slate-500';
+                        iconColor = 'text-dim';
                       } else if (isImageFile) {
                         Icon = Disc;
-                        iconColor = 'text-[#0284c7] dark:text-[#38bdf8]';
+                        iconColor = 'text-accent';
                       } else if (entry.is_archive) {
                         Icon = FileArchive;
-                        iconColor = 'text-slate-500';
+                        iconColor = 'text-dim';
                       }
 
                       return (
@@ -419,27 +419,27 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                           onDoubleClick={() => handleItemDoubleClick(entry)}
                           className={`cursor-pointer transition-colors group ${
                             isSelected
-                              ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0f172a] dark:text-[#f8fafc]'
-                              : 'hover:bg-slate-50 dark:hover:bg-[#334155]'
+                              ? 'bg-sel text-ink'
+                              : 'hover:bg-panel2'
                           }`}
                         >
                           <td className="py-2 px-3 flex items-center gap-2.5 min-w-0">
                             <Icon className={`w-4 h-4 shrink-0 ${iconColor}`} />
                             <span className="truncate font-medium">{entry.name}</span>
                             {isImageFile && (
-                              <span className="ml-1.5 px-1.5 py-0.2 rounded bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] text-[10px] font-mono text-[#0284c7] dark:text-[#38bdf8] font-bold shrink-0">
+                              <span className="ml-1.5 px-1.5 py-0.2 rounded bg-white dark:bg-app border border-line text-[10px] font-mono text-accent font-bold shrink-0">
                                 IMAGE
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-3 text-slate-500 dark:text-slate-400 text-[11px] truncate font-mono">
+                          <td className="py-2 px-3 text-dim dark:text-dim text-[11px] truncate font-mono">
                             {entry.is_drive
                               ? 'Logical Drive'
                               : entry.is_dir
                               ? 'File Folder'
                               : entry.extension?.toUpperCase() || 'File'}
                           </td>
-                          <td className="py-2 px-3 text-right text-slate-500 dark:text-slate-400 text-[11px] font-mono">
+                          <td className="py-2 px-3 text-right text-dim dark:text-dim text-[11px] font-mono">
                             {entry.formatted_size || (entry.is_dir ? '—' : '')}
                           </td>
                         </tr>
@@ -453,10 +453,10 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="h-14 bg-[#f1f5f9] dark:bg-[#0f172a] border-t border-[#cbd5e1] dark:border-[#334155] px-4 flex items-center justify-between shrink-0">
+        <div className="h-14 bg-app border-t border-line px-4 flex items-center justify-between shrink-0">
           <div className="flex-1 min-w-0 mr-4">
-            <div className="text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400">Selected Path</div>
-            <div className="text-xs text-[#0284c7] dark:text-[#38bdf8] font-mono truncate font-semibold">
+            <div className="text-[10px] uppercase font-mono text-dim dark:text-dim">Selected Path</div>
+            <div className="text-xs text-accent font-mono truncate font-semibold">
               {selectedItemPath || (mode === 'folder' && currentPath ? currentPath : 'No selection')}
             </div>
           </div>
@@ -470,7 +470,7 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                   onSelect(currentPath);
                   onClose();
                 }}
-                className="px-3 py-1.5 bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 rounded text-xs font-semibold cursor-pointer transition-colors"
+                className="px-3 py-1.5 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 border border-line text-ink dark:text-ink/80 rounded text-xs font-semibold cursor-pointer transition-colors"
                 title="Select current directory"
               >
                 Select Current Folder
@@ -480,7 +480,7 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 rounded text-xs font-semibold cursor-pointer transition-colors"
+              className="px-3 py-1.5 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 border border-line text-ink dark:text-ink/80 rounded text-xs font-semibold cursor-pointer transition-colors"
             >
               Cancel
             </button>
@@ -489,7 +489,7 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
               type="button"
               onClick={handleConfirm}
               disabled={!selectedItemPath && !(mode === 'folder' && currentPath)}
-              className="flex items-center gap-1.5 px-4 py-1.5 bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-40 text-white rounded text-xs font-bold cursor-pointer transition-all border border-[#0369a1] shadow-2xs"
+              className="flex items-center gap-1.5 px-4 py-1.5 bg-btn hover:bg-btnh disabled:opacity-40 text-white rounded text-xs font-bold cursor-pointer transition-all border border-btnh shadow-2xs"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Confirm Selection</span>

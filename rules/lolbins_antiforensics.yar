@@ -50,9 +50,10 @@ rule LOLBin_Suspicious_PowerShell_Cradle {
         $m_nop1 = " -nop " ascii wide nocase
         $m_nop2 = "-NoProfile" ascii wide nocase
         $b64_ps = /-(enc|encodedcommand)\s+[A-Za-z0-9+\/]{60,}={0,2}/ ascii wide nocase
+        $u_ip = /Download(Data|String)\(\s*['"]https?:\/\/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/ ascii nocase
     condition:
         _wft_lol_is_script_target and filesize < 2MB and (
-            (($s3 or $s4 or ($s1 and $s2)) and ($m_iex1 or $m_iex2 or $m_iex3) and ($m1 or $m2 or $m_byp1 or $m_byp2 or $m_nop1 or $m_nop2)) or
+            (($s3 or $s4 or ($s1 and $s2)) and ($m_iex1 or $m_iex2 or $m_iex3) and ($m1 or $m2 or $m_byp1 or $m_byp2 or $m_nop1 or $m_nop2 or $u_ip)) or
             ($ps and ($m1 or $m2) and ($m3 or $m4) and $b64_ps and ($m_byp1 or $m_byp2))
         )
 }
@@ -134,10 +135,13 @@ rule Infostealer_Credential_And_Crypto_Harvester {
         $w3 = "\\atomic\\Local Storage\\leveldb" ascii wide nocase
         $t1 = "Telegram Desktop\\tdata" ascii wide nocase
         $d1 = "\\discord\\Local Storage\\leveldb" ascii wide nocase
+        $ff1 = "logins.json" ascii wide nocase
+        $ff2 = "key4.db" ascii wide nocase
     condition:
         _wft_lol_is_pe and filesize < 25MB and not ($ms_corp and $ms_os) and (
             (3 of ($w*) and $b5) or
-            (($b1 or $b2) and $b3 and $b4 and $b5 and ($t1 or $d1 or any of ($w*)))
+            (($b1 or $b2) and $b3 and $b4 and $b5 and ($t1 or $d1 or any of ($w*))) or
+            ($ff1 and $ff2 and $b5)
         )
 }
 

@@ -6,6 +6,7 @@ import {
   ArtifactItem,
 } from './api/client';
 import { TopNavBar, TabType } from './components/TopNavBar';
+import StatusBar from './components/StatusBar';
 import { GlobalFilterBar, GlobalFilterState } from './components/GlobalFilterBar';
 import { SidebarTree, buildSubviewDedupPredicate, normalizeWftCategory } from './components/SidebarTree';
 import { ArtifactGrid } from './components/ArtifactGrid';
@@ -650,7 +651,7 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#f1f5f9] dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] overflow-hidden font-sans">
+    <div className="flex flex-col h-screen w-screen bg-app text-ink overflow-hidden font-sans">
       <div className="order-1 shrink-0">
         <TopNavBar
           cases={cases}
@@ -883,7 +884,7 @@ export const App: React.FC = () => {
         {drawerEntity !== null && currentCaseId && (
           <div
             data-testid="connections-drawer-overlay"
-            className="absolute inset-y-0 right-0 z-40 w-full max-w-[680px] shadow-2xl border-l border-[#cbd5e1] dark:border-[#334155] flex"
+            className="absolute inset-y-0 right-0 z-40 w-full max-w-[680px] shadow-2xl border-l border-line flex"
           >
             <ConnectionsDrawer
               caseId={currentCaseId}
@@ -900,6 +901,15 @@ export const App: React.FC = () => {
           </div>
         )}
       </main>
+
+      <StatusBar
+        caseId={currentCaseId}
+        view={activeTab}
+        totalRows={totalAllArtifactRows}
+        isProcessing={isProcessingRunning}
+        isRefreshing={isRefreshing}
+        hasCase={Boolean(currentCaseId)}
+      />
 
       <div className="order-2 shrink-0">
         <GlobalFilterBar
@@ -978,7 +988,7 @@ export const App: React.FC = () => {
 
       {isNewCaseModalOpen && (
         <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-lg max-w-7xl w-full max-h-[92vh] overflow-hidden shadow-2xl flex flex-col text-[#0f172a] dark:text-[#f8fafc]">
+          <div className="bg-panel border border-line rounded-lg max-w-7xl w-full max-h-[92vh] overflow-hidden shadow-2xl flex flex-col text-ink">
             <ProcessWizard
               currentCaseId={currentCaseId}
               onCaseCreated={(newCid) => {

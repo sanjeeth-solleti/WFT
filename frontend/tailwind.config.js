@@ -8,33 +8,21 @@ export default {
   theme: {
     extend: {
       colors: {
-        wft: {
-          // Light Mode Palette
-          lightBg: '#f1f5f9', // Slate 100
-          lightPanel: '#ffffff', // Crisp white
-          lightBorder: '#cbd5e1', // Slate 300
-          lightHighlight: '#bae6fd', // Soft classic blue highlight
-          lightText: '#0f172a', // Slate 900
-          lightMuted: '#475569', // Slate 600
-
-          // Dark Mode Palette
-          darkBg: '#0f172a', // Slate 900
-          darkPanel: '#1e293b', // Slate 800
-          darkBorder: '#334155', // Slate 700
-          darkHighlight: '#0c4a6e', // Sky 900
-          darkText: '#f8fafc', // Slate 50
-          darkMuted: '#94a3b8', // Slate 400
-
-          // Primary Accents
-          blue: '#0284c7', // Sky 600 (WFT Blue)
-          blueHover: '#0369a1', // Sky 700
-          blueLight: '#38bdf8', // Sky 400
-
-          // Enterprise Status Badges (Strict Contrast)
-          statusSuccess: '#166534', // Dark green
-          statusError: '#991b1b', // Dark red
-          statusRunning: '#1e40af', // Dark blue
-        }
+        // Semantic theme tokens — values live in index.css as CSS variables
+        // and flip with the `.dark` class on <html>. Use these instead of
+        // hardcoded hex pairs so light and dark stay perfectly in sync.
+        app: 'rgb(var(--c-app) / <alpha-value>)',          // page background
+        panel: 'rgb(var(--c-panel) / <alpha-value>)',      // chrome / card background
+        panel2: 'rgb(var(--c-panel2) / <alpha-value>)',    // raised / hover background
+        inset: 'rgb(var(--c-inset) / <alpha-value>)',      // sunken strip / inset background
+        line: 'rgb(var(--c-line) / <alpha-value>)',        // primary border
+        line2: 'rgb(var(--c-line2) / <alpha-value>)',      // soft border
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',          // primary text
+        dim: 'rgb(var(--c-dim) / <alpha-value>)',          // muted text
+        accent: 'rgb(var(--c-accent) / <alpha-value>)',    // accent text / icons / borders
+        btn: 'rgb(var(--c-btn) / <alpha-value>)',          // solid accent button fill
+        btnh: 'rgb(var(--c-btnh) / <alpha-value>)',        // solid accent button hover
+        sel: 'rgb(var(--c-sel) / <alpha-value>)',          // selection fill
       },
       fontFamily: {
         mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'Courier New', 'monospace'],

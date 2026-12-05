@@ -116,11 +116,11 @@ const CustomHeaderComponent: React.FC<CustomHeaderWithFilterProps> = (props) => 
         onClick={handleSort}
         title={`Sort by ${props.displayName}`}
       >
-        <span className="font-bold text-[11px] uppercase tracking-wider truncate text-slate-700 dark:text-slate-200">
+        <span className="font-bold text-[11px] uppercase tracking-wider truncate text-ink dark:text-ink">
           {props.displayName}
         </span>
-        {sortDirection === 'asc' && <ArrowUp className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />}
-        {sortDirection === 'desc' && <ArrowDown className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />}
+        {sortDirection === 'asc' && <ArrowUp className="w-3 h-3 text-accent shrink-0" />}
+        {sortDirection === 'desc' && <ArrowDown className="w-3 h-3 text-accent shrink-0" />}
       </div>
 
       {colName !== '_row_id' && colName !== '_bookmark' && (
@@ -128,12 +128,12 @@ const CustomHeaderComponent: React.FC<CustomHeaderWithFilterProps> = (props) => 
           onClick={handleFilterClick}
           className={`p-1 rounded transition-all shrink-0 ml-1 cursor-pointer ${
             props.hasActiveFilter
-              ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold border border-[#0284c7] shadow-2xs'
-              : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+              ? 'bg-sel text-accent font-bold border border-accent shadow-2xs'
+              : 'text-slate-400 hover:text-ink dark:hover:text-ink hover:bg-panel2/60'
           }`}
           title={`Filter ${props.displayName}`}
         >
-          <Filter className={`w-3 h-3 ${props.hasActiveFilter ? 'fill-[#0284c7] text-[#0284c7] dark:fill-[#38bdf8] dark:text-[#38bdf8]' : ''}`} />
+          <Filter className={`w-3 h-3 ${props.hasActiveFilter ? 'fill-accent text-accent dark:fill-accent dark:text-accent' : ''}`} />
         </button>
       )}
     </div>
@@ -650,7 +650,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
         minWidth: minColWidth,
         cellRenderer: (params: { value: unknown; data: unknown }) => {
           if (!params.data) {
-            return <span className="text-slate-300 dark:text-slate-600 animate-pulse text-[11px] font-mono">...</span>;
+            return <span className="text-slate-300 dark:text-dim/60 animate-pulse text-[11px] font-mono">...</span>;
           }
           const val = params.value;
           if (val === null || val === undefined || val === '') {
@@ -677,7 +677,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
                     e.stopPropagation();
                     onInspectEntity(strVal.trim());
                   }}
-                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[#0284c7] dark:text-[#38bdf8] shrink-0 cursor-pointer"
+                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-accent shrink-0 cursor-pointer"
                   title={`Inspect "${strVal}" in Connections Graph`}
                 >
                   <Network className="w-3 h-3" />
@@ -752,33 +752,33 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
   const activeFiltersList = Object.entries(columnFilters);
 
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-[#1e293b] overflow-hidden font-sans border-r border-[#cbd5e1] dark:border-[#334155]">
-      <div className="h-12 px-4 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0 select-none">
+    <div className="flex flex-col h-full bg-panel overflow-hidden font-sans border-r border-line">
+      <div className="h-12 px-4 bg-app border-b border-line flex items-center justify-between shrink-0 select-none">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Table className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
-          <span className="font-extrabold text-xs uppercase tracking-wide text-[#0f172a] dark:text-[#f8fafc] truncate">
+          <Table className="w-4 h-4 text-accent shrink-0" />
+          <span className="font-extrabold text-xs uppercase tracking-wide text-ink truncate">
             EVIDENCE{' '}
-            <span className="font-mono text-[#0284c7] dark:text-[#38bdf8]">
+            <span className="font-mono text-accent">
               ({viewMode === 'thumbnail' ? thumbnailRows.length.toLocaleString() : filteredCount.toLocaleString()}
               {filteredCount !== totalCount && ` of ${totalCount.toLocaleString()}`})
             </span>
           </span>
 
           {selectedArtifact && (
-            <span className="text-[11px] font-sans px-2.5 py-0.5 rounded bg-white dark:bg-[#1e293b] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] hidden sm:inline truncate font-semibold">
+            <span className="text-[11px] font-sans px-2.5 py-0.5 rounded bg-panel text-ink dark:text-ink/80 border border-line hidden sm:inline truncate font-semibold">
               {selectedArtifact.display_name}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-1 bg-white dark:bg-[#1e293b] p-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] shadow-2xs">
+          <div className="flex items-center gap-1 bg-panel p-0.5 rounded border border-line shadow-2xs">
             <button
               onClick={() => setViewMode('column')}
               className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
                 viewMode === 'column'
-                  ? 'bg-[#0284c7] text-white border border-[#0369a1] shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                  ? 'bg-btn text-white border border-btnh shadow-2xs'
+                  : 'text-dim dark:text-dim hover:text-ink'
               }`}
             >
               <Table className="w-3.5 h-3.5" />
@@ -789,8 +789,8 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
               onClick={() => setViewMode('thumbnail')}
               className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
                 viewMode === 'thumbnail'
-                  ? 'bg-[#0284c7] text-white border border-[#0369a1] shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                  ? 'bg-btn text-white border border-btnh shadow-2xs'
+                  : 'text-dim dark:text-dim hover:text-ink'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -801,30 +801,30 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
           <button
             onClick={handleRefresh}
             disabled={isLoading}
-            className="p-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            className="p-1.5 rounded border border-line bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-dim dark:text-ink/80 transition-colors cursor-pointer"
             title="Refresh Table Data"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} />
           </button>
         </div>
       </div>
 
       {activeFiltersList.length > 0 && (
-        <div className="px-4 py-2 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between text-xs shrink-0">
+        <div className="px-4 py-2 bg-app border-b border-line flex items-center justify-between text-xs shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-bold text-[#0284c7] dark:text-[#38bdf8] flex items-center gap-1 text-[11px] uppercase tracking-wide">
+            <span className="font-bold text-accent flex items-center gap-1 text-[11px] uppercase tracking-wide">
               <Filter className="w-3.5 h-3.5" />
               Active Filters:
             </span>
             {activeFiltersList.map(([colName, vals]) => (
               <span
                 key={colName}
-                className="flex items-center gap-1 px-2.5 py-0.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-mono text-[11px] shadow-2xs"
+                className="flex items-center gap-1 px-2.5 py-0.5 rounded bg-panel border border-line text-ink font-mono text-[11px] shadow-2xs"
               >
                 <strong>{colName}:</strong> {vals.length} selected
                 <button
                   onClick={() => handleClearColumnFilter(colName)}
-                  className="p-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  className="p-0.5 hover:bg-inset dark:hover:bg-panel rounded text-dim hover:text-ink dark:hover:text-ink cursor-pointer"
                   title="Remove filter"
                 >
                   <X className="w-3 h-3" />
@@ -845,9 +845,9 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
 
       <div className="flex-1 overflow-hidden relative">
         {(isLoading || (Boolean(selectedArtifact) && loadedTableKey !== currentTableKey)) && columns.length === 0 && (
-          <div className="absolute inset-0 bg-white/70 dark:bg-[#0f172a]/70 z-10 flex flex-col items-center justify-center gap-2">
-            <div className="w-6 h-6 border-2 border-[#0284c7] border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          <div className="absolute inset-0 bg-white/70 dark:bg-app/70 z-10 flex flex-col items-center justify-center gap-2">
+            <div className="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+            <span className="text-xs font-mono text-dim dark:text-dim">
               Querying {tableName || 'evidence'}...
             </span>
           </div>
@@ -862,8 +862,8 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
 
         {!selectedArtifact ? (
           <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3">
-            <Database className="w-10 h-10 text-slate-300 dark:text-slate-600" />
-            <p className="font-bold text-slate-600 dark:text-slate-400">No Artifact Table Selected</p>
+            <Database className="w-10 h-10 text-slate-300 dark:text-dim/60" />
+            <p className="font-bold text-dim dark:text-dim">No Artifact Table Selected</p>
             <p className="text-xs text-slate-400">
               Select an artifact category from the left sidebar to inspect evidence rows.
             </p>
@@ -914,7 +914,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
           /* Fixed: content-start items-start auto-rows-max prevents cards from stretching vertically! */
           <div
             onScroll={handleThumbnailScroll}
-            className="h-full overflow-y-auto p-4 grid grid-cols-2 content-start auto-rows-max items-start sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 content-start items-start auto-rows-max bg-[#f1f5f9] dark:bg-[#0f172a]"
+            className="h-full overflow-y-auto p-4 grid grid-cols-2 content-start auto-rows-max items-start sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 content-start items-start auto-rows-max bg-app"
           >
             {thumbnailRows.length === 0 && !isLoadingThumbnails ? (
               <div className="col-span-full text-center py-12 text-slate-400 text-xs">No media records found.</div>
@@ -966,26 +966,26 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
                     }}
                     className={`h-48 rounded-md border overflow-hidden transition-all cursor-pointer flex flex-col justify-between shrink-0 ${
                       isSelected
-                        ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] dark:border-[#38bdf8] text-[#0f172a] dark:text-[#f8fafc] shadow-sm ring-1 ring-[#0284c7] dark:ring-[#38bdf8]'
-                        : 'bg-white dark:bg-[#1e293b] border-[#cbd5e1] dark:border-[#334155] hover:border-slate-400 text-[#0f172a] dark:text-[#f8fafc] shadow-2xs'
+                        ? 'bg-sel border-accent text-ink shadow-sm ring-1 ring-accent'
+                        : 'bg-panel border-line hover:border-slate-400 text-ink shadow-2xs'
                     }`}
                   >
-                    <div className="h-32 w-full bg-slate-100 dark:bg-[#0f172a] flex flex-col items-center justify-center relative overflow-hidden border-b border-[#cbd5e1] dark:border-[#334155] shrink-0">
+                    <div className="h-32 w-full bg-inset dark:bg-app flex flex-col items-center justify-center relative overflow-hidden border-b border-line shrink-0">
                       {isVideoOrAudio ? (
-                        <div className="flex flex-col items-center justify-center gap-1.5 text-slate-400 dark:text-slate-500">
-                          <Film className="w-10 h-10 text-[#0284c7] dark:text-[#38bdf8]" />
-                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold">
+                        <div className="flex flex-col items-center justify-center gap-1.5 text-slate-400 dark:text-dim">
+                          <Film className="w-10 h-10 text-accent" />
+                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-line2 dark:bg-panel text-ink dark:text-ink/80 font-bold">
                             {String(row.file_type || fileName.split('.').pop() || 'VIDEO').toUpperCase()}
                           </span>
                         </div>
                       ) : primaryMediaPath ? (
                         <>
-                          <ImageIcon className="w-8 h-8 text-slate-400 dark:text-slate-600 absolute z-0" />
+                          <ImageIcon className="w-8 h-8 text-slate-400 dark:text-dim/60 absolute z-0" />
                           <img
                             src={apiClient.getFileRawUrl(caseId, primaryMediaPath, false)}
                             alt={fileName}
                             loading="lazy"
-                            className="w-full h-full object-cover relative z-10 bg-slate-100 dark:bg-[#0f172a]"
+                            className="w-full h-full object-cover relative z-10 bg-inset dark:bg-app"
                             onError={(e) => {
                               const imgEl = e.currentTarget as HTMLImageElement;
                               if (!imgEl.dataset.retried && fallbackMediaPath && fallbackMediaPath !== primaryMediaPath) {
@@ -998,7 +998,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
                           />
                         </>
                       ) : (
-                        <ImageIcon className="w-10 h-10 text-slate-400 dark:text-slate-600" />
+                        <ImageIcon className="w-10 h-10 text-slate-400 dark:text-dim/60" />
                       )}
 
                       {ocrText && (
@@ -1018,7 +1018,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
                         {fileName}
                       </p>
                       <p
-                        className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5"
+                        className="text-[10px] text-dim dark:text-dim font-mono truncate mt-0.5"
                         title={primaryMediaPath}
                       >
                         {primaryMediaPath || `Row #${row._row_id}`}
@@ -1030,8 +1030,8 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
             )}
 
             {isLoadingThumbnails && (
-              <div className="col-span-full py-6 flex items-center justify-center gap-2 text-xs text-slate-500 font-mono">
-                <RefreshCw className="w-4 h-4 animate-spin text-[#0284c7]" />
+              <div className="col-span-full py-6 flex items-center justify-center gap-2 text-xs text-dim font-mono">
+                <RefreshCw className="w-4 h-4 animate-spin text-accent" />
                 <span>Loading more records...</span>
               </div>
             )}

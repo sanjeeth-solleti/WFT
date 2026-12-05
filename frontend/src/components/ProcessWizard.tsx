@@ -900,14 +900,14 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
   return (
     <>
-      <div className="flex flex-col h-full bg-[#f1f5f9] dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] overflow-hidden font-sans select-none">
-        <div className="h-12 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] px-4 flex items-center justify-between shrink-0 select-none">
+      <div className="flex flex-col h-full bg-app text-ink overflow-hidden font-sans select-none">
+        <div className="h-12 bg-panel border-b border-line px-4 flex items-center justify-between shrink-0 select-none">
           <div className="flex items-center gap-3">
-            <span className="font-bold tracking-wider text-sm text-[#0284c7] dark:text-[#38bdf8] font-mono">
+            <span className="font-bold tracking-wider text-sm text-accent font-mono">
               WINDOWS FORENSIC TOOLKIT (WFT) PROCESS
             </span>
-            <span className="text-slate-300 dark:text-slate-600">|</span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-slate-300 dark:text-dim/60">|</span>
+            <span className="text-xs text-dim dark:text-dim">
               Forensic Acquisition & Evidence Ingestion Workbench
             </span>
           </div>
@@ -919,10 +919,10 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                 setCurrentStep(4);
                 setIsLogDrawerExpanded(true);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 rounded text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 border border-line text-ink dark:text-ink/80 rounded text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
               title="Open Pipeline Execution Monitor & CLI Logs"
             >
-              <Terminal className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+              <Terminal className="w-3.5 h-3.5 text-accent" />
               <span>Console / Logs</span>
             </button>
 
@@ -942,7 +942,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
             {isOpenAsModal && onCloseModal && (
               <button
                 onClick={onCloseModal}
-                className="p-1 hover:bg-slate-100 dark:hover:bg-[#334155] rounded text-slate-500 hover:text-[#0f172a] dark:hover:text-white transition-colors cursor-pointer"
+                className="p-1 hover:bg-inset dark:hover:bg-panel2 rounded text-dim hover:text-ink transition-colors cursor-pointer"
                 title="Close Wizard"
               >
                 <X className="w-4 h-4" />
@@ -952,9 +952,9 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
         </div>
 
         <div className="flex-1 flex overflow-hidden">
-          <div className="w-64 bg-white dark:bg-[#1e293b] border-r border-[#cbd5e1] dark:border-[#334155] flex flex-col justify-between shrink-0 select-none p-4">
+          <div className="w-64 bg-panel border-r border-line flex flex-col justify-between shrink-0 select-none p-4">
             <div className="space-y-6">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-dim dark:text-dim font-mono">
                 Workflow Steps
               </div>
 
@@ -969,29 +969,29 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       onClick={() => setCurrentStep(st.num)}
                       className={`w-full flex items-start gap-3 p-2.5 rounded text-left transition-all cursor-pointer border ${
                         isActive
-                          ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] dark:border-[#38bdf8] text-[#0f172a] dark:text-[#f8fafc] font-bold shadow-2xs'
+                          ? 'bg-sel border-accent text-ink font-bold shadow-2xs'
                           : isPassed
-                          ? 'bg-slate-50 dark:bg-[#0f172a] hover:bg-slate-100 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300'
-                          : 'bg-transparent hover:bg-slate-100 dark:hover:bg-[#0f172a]/40 border-transparent text-slate-400 dark:text-slate-500'
+                          ? 'bg-panel2 dark:bg-app hover:bg-inset dark:hover:bg-panel2 border-line text-ink dark:text-ink/80'
+                          : 'bg-transparent hover:bg-inset/40 border-transparent text-slate-400 dark:text-dim'
                       }`}
                     >
                       <div
                         className={`w-6 h-6 rounded flex items-center justify-center shrink-0 text-xs font-mono font-bold transition-colors ${
                           isActive
-                            ? 'bg-[#0284c7] text-white'
+                            ? 'bg-btn text-white'
                             : isPassed
-                            ? 'bg-slate-200 dark:bg-[#1e293b] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155]'
-                            : 'bg-slate-100 dark:bg-[#0f172a] text-slate-400 dark:text-slate-500 border border-[#cbd5e1] dark:border-[#334155]'
+                            ? 'bg-line2 dark:bg-panel text-ink dark:text-ink/80 border border-line'
+                            : 'bg-inset dark:bg-app text-slate-400 dark:text-dim border border-line'
                         }`}
                       >
                         {isPassed ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : st.num}
                       </div>
 
                       <div className="min-w-0 flex-1 pt-0.5">
-                        <div className={`text-xs font-bold leading-tight ${isActive ? 'text-[#0f172a] dark:text-[#f8fafc]' : 'text-slate-700 dark:text-slate-300'}`}>
+                        <div className={`text-xs font-bold leading-tight ${isActive ? 'text-ink' : 'text-ink dark:text-ink/80'}`}>
                           {st.title}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-sans">
+                        <div className="text-[10px] text-dim dark:text-dim truncate mt-0.5 font-sans">
                           {st.subtitle}
                         </div>
                       </div>
@@ -1001,43 +1001,43 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
               </div>
             </div>
 
-            <div className="p-3 bg-slate-50 dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded text-[11px] space-y-1.5 font-mono">
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+            <div className="p-3 bg-panel2 dark:bg-app border border-line rounded text-[11px] space-y-1.5 font-mono">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Target:</span>
-                <span className="text-[#0284c7] dark:text-[#38bdf8] font-bold uppercase truncate max-w-[120px]">
+                <span className="text-accent font-bold uppercase truncate max-w-[120px]">
                   {sourceType === 'folder' ? 'Folder' : 'Disk Image'}
                 </span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Artifacts:</span>
-                <span className="text-[#0f172a] dark:text-[#f8fafc] font-semibold">{selectedCatalogCount} Selected</span>
+                <span className="text-ink font-semibold">{selectedCatalogCount} Selected</span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Threads:</span>
-                <span className="text-[#0284c7] dark:text-[#38bdf8] font-bold">{FIXED_MAX_WORKERS} Fixed</span>
+                <span className="text-accent font-bold">{FIXED_MAX_WORKERS} Fixed</span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>VSS/Carve/BE:</span>
-                <span className="text-[#0f172a] dark:text-[#f8fafc] font-semibold">
+                <span className="text-ink font-semibold">
                   {[enableVss && 'VSS', enableDataCarving && 'Carve', enableBulkExtractor && 'BE'].filter(Boolean).join('+') || 'Off'}
                 </span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Keywords:</span>
-                <span className="text-[#0f172a] dark:text-[#f8fafc] font-semibold">{initialKeywords.length} Staged</span>
+                <span className="text-ink font-semibold">{initialKeywords.length} Staged</span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Threat YARA:</span>
                 <span className={enableYara ? 'text-[#166534] dark:text-emerald-400 font-bold' : 'text-slate-400'}>{enableYara ? 'Enabled' : 'Off'}</span>
               </div>
-              <div className="text-slate-500 dark:text-slate-400 flex justify-between">
+              <div className="text-dim dark:text-dim flex justify-between">
                 <span>Optical OCR:</span>
                 <span className={enableOcr ? 'text-[#166534] dark:text-emerald-400 font-bold' : 'text-slate-400'}>{enableOcr ? 'Enabled' : 'Off'}</span>
               </div>
             </div>
           </div>
 
-          <div className="flex-1 flex flex-col overflow-hidden bg-[#f1f5f9] dark:bg-[#0f172a]">
+          <div className="flex-1 flex flex-col overflow-hidden bg-app">
             {submissionError && currentStep !== 4 && (
               <div className="mx-8 mt-4 p-2.5 badge-status-error text-xs flex items-center justify-between gap-2 rounded shrink-0">
                 <div className="flex items-center gap-2">
@@ -1052,34 +1052,34 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
             {currentStep === 1 && (
               <div className="flex-1 overflow-y-auto p-8 max-w-4xl space-y-6">
                 <div>
-                  <h2 className="text-lg font-bold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-2">
-                    <FileText className="w-5 h-5 text-[#0284c7] dark:text-[#38bdf8]" />
+                  <h2 className="text-lg font-bold text-ink flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-accent" />
                     <span>Case Details & DFIR Acquisition Profile</span>
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <p className="text-xs text-dim dark:text-dim mt-1">
                     Configure forensic case identifiers, examiner metadata, and select pre-tuned investigative profiles.
                   </p>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-dim dark:text-dim font-mono">
                     Quick Investigative Presets
                   </label>
                   <div className="grid grid-cols-3 content-start auto-rows-max items-start gap-3">
                     <button
                       type="button"
                       onClick={() => applyPreset('quick')}
-                      className={`p-3 bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
+                      className={`p-3 bg-panel hover:bg-panel2 border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
                         selectedPreset === 'quick'
-                          ? 'border-[#0284c7] dark:border-[#38bdf8]'
-                          : 'border-[#cbd5e1] dark:border-[#334155] hover:border-[#0284c7] dark:hover:border-[#38bdf8]'
+                          ? 'border-accent'
+                          : 'border-line hover:border-accent dark:hover:border-accent'
                       }`}
                     >
-                      <div className="text-xs font-bold text-[#0f172a] dark:text-[#f8fafc] group-hover:text-[#0284c7] dark:group-hover:text-[#38bdf8] flex items-center justify-between">
+                      <div className="text-xs font-bold text-ink group-hover:text-accent dark:group-hover:text-accent flex items-center justify-between">
                         <span>Quick Triage</span>
-                        <Zap className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0284c7] dark:group-hover:text-[#38bdf8]" />
+                        <Zap className="w-3.5 h-3.5 text-slate-400 group-hover:text-accent dark:group-hover:text-accent" />
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      <div className="text-[11px] text-dim dark:text-dim mt-1">
                         Event Logs, Prefetch, LNK, USB, Browser History, RECmd & AutoRuns. Skips heavy VSS/Carving/BE.
                       </div>
                     </button>
@@ -1087,17 +1087,17 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     <button
                       type="button"
                       onClick={() => applyPreset('comprehensive')}
-                      className={`p-3 bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
+                      className={`p-3 bg-panel hover:bg-panel2 border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
                         selectedPreset === 'comprehensive'
-                          ? 'border-[#0284c7] dark:border-[#38bdf8]'
-                          : 'border-[#cbd5e1] dark:border-[#334155] hover:border-[#0284c7] dark:hover:border-[#38bdf8]'
+                          ? 'border-accent'
+                          : 'border-line hover:border-accent dark:hover:border-accent'
                       }`}
                     >
-                      <div className="text-xs font-bold text-[#0284c7] dark:text-[#38bdf8] flex items-center justify-between">
+                      <div className="text-xs font-bold text-accent flex items-center justify-between">
                         <span>Comprehensive IR</span>
-                        <Cpu className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+                        <Cpu className="w-3.5 h-3.5 text-accent" />
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                      <div className="text-[11px] text-dim dark:text-ink/80 mt-1">
                         All 43 options: 16 EZ Tools, SQLECmd, VSS, Data Carving, Bulk Extractor, Browsers, YARA-X, Stinger & OCR.
                       </div>
                     </button>
@@ -1105,17 +1105,17 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     <button
                       type="button"
                       onClick={() => applyPreset('malware')}
-                      className={`p-3 bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
+                      className={`p-3 bg-panel hover:bg-panel2 border rounded text-left transition-colors cursor-pointer group shadow-2xs ${
                         selectedPreset === 'malware'
-                          ? 'border-[#0284c7] dark:border-[#38bdf8]'
-                          : 'border-[#cbd5e1] dark:border-[#334155] hover:border-[#0284c7] dark:hover:border-[#38bdf8]'
+                          ? 'border-accent'
+                          : 'border-line hover:border-accent dark:hover:border-accent'
                       }`}
                     >
-                      <div className="text-xs font-bold text-[#0f172a] dark:text-[#f8fafc] group-hover:text-[#0284c7] dark:group-hover:text-[#38bdf8] flex items-center justify-between">
+                      <div className="text-xs font-bold text-ink group-hover:text-accent dark:group-hover:text-accent flex items-center justify-between">
                         <span>Threat Hunting</span>
-                        <Shield className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0284c7] dark:group-hover:text-[#38bdf8]" />
+                        <Shield className="w-3.5 h-3.5 text-slate-400 group-hover:text-accent dark:group-hover:text-accent" />
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      <div className="text-[11px] text-dim dark:text-dim mt-1">
                         YARA-X, Trellix Stinger, Bulk Extractor IOCs, Hindsight, BAM/DAM, Tasks & Registry persistence.
                       </div>
                     </button>
@@ -1124,7 +1124,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
                 <div className="grid grid-cols-2 content-start auto-rows-max items-start gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Case Name / Directory Stem *</label>
+                    <label className="text-xs font-semibold text-ink dark:text-ink/80">Case Name / Directory Stem *</label>
                     <input
                       type="text"
                       value={caseName}
@@ -1133,40 +1133,40 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         setCaseName(e.target.value);
                       }}
                       placeholder="e.g. Incident_20261031_01"
-                      className="w-full bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:border-[#0284c7] focus:outline-none"
+                      className="w-full bg-panel border border-line rounded px-3 py-2 text-xs text-ink font-mono focus:border-accent focus:outline-none"
                       required
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Case Number / Incident Ticket</label>
+                    <label className="text-xs font-semibold text-ink dark:text-ink/80">Case Number / Incident Ticket</label>
                     <input
                       type="text"
                       value={caseNumber}
                       onChange={(e) => setCaseNumber(e.target.value)}
                       placeholder="e.g. DFIR-2026-0891"
-                      className="w-full bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:border-[#0284c7] focus:outline-none"
+                      className="w-full bg-panel border border-line rounded px-3 py-2 text-xs text-ink font-mono focus:border-accent focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Primary Examiner</label>
+                    <label className="text-xs font-semibold text-ink dark:text-ink/80">Primary Examiner</label>
                     <input
                       type="text"
                       value={examinerName}
                       onChange={(e) => setExaminerName(e.target.value)}
                       placeholder="e.g. Senior DFIR Specialist"
-                      className="w-full bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:border-[#0284c7] focus:outline-none"
+                      className="w-full bg-panel border border-line rounded px-3 py-2 text-xs text-ink font-mono focus:border-accent focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Target Case / Output Folder</label>
+                      <label className="text-xs font-semibold text-ink dark:text-ink/80">Target Case / Output Folder</label>
                       <button
                         type="button"
                         onClick={() => openInAppBrowser('storage', 'folder')}
-                        className="flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0284c7] hover:bg-[#0369a1] text-white rounded text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
+                        className="flex items-center gap-1.5 px-2.5 py-0.5 bg-btn hover:bg-btnh text-white rounded text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
                       >
                         <FolderOpen className="w-3.5 h-3.5" />
                         <span>Browse Folder...</span>
@@ -1177,10 +1177,10 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       value={targetStorageDir}
                       onChange={(e) => setTargetStorageDir(e.target.value.replace(/^["']|["']$/g, ''))}
                       placeholder="Optional — defaults to isolated WFT Cases folder (CASES_DIR/<case_id>)"
-                      className={`w-full bg-white dark:bg-[#1e293b] border rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:outline-none ${
+                      className={`w-full bg-panel border rounded px-3 py-2 text-xs text-ink font-mono focus:outline-none ${
                         isTargetSameAsSource
                           ? 'border-red-500 focus:border-red-600'
-                          : 'border-[#cbd5e1] dark:border-[#334155] focus:border-[#0284c7]'
+                          : 'border-line focus:border-accent'
                       }`}
                     />
                     {isTargetSameAsSource && (
@@ -1191,13 +1191,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   </div>
 
                   <div className="col-span-2 space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Case Notes / Forensic Scope</label>
+                    <label className="text-xs font-semibold text-ink dark:text-ink/80">Case Notes / Forensic Scope</label>
                     <textarea
                       rows={2}
                       value={caseNotes}
                       onChange={(e) => setCaseNotes(e.target.value)}
                       placeholder="Provide evidence intake context, suspected malware beacons, user accounts of interest, etc."
-                      className="w-full bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:border-[#0284c7] focus:outline-none"
+                      className="w-full bg-panel border border-line rounded px-3 py-2 text-xs text-ink font-mono focus:border-accent focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1207,16 +1207,16 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
             {currentStep === 2 && (
               <div className="flex-1 overflow-y-auto p-8 max-w-4xl space-y-6">
                 <div>
-                  <h2 className="text-lg font-bold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-2">
-                    <Disc className="w-5 h-5 text-[#0284c7] dark:text-[#38bdf8]" />
+                  <h2 className="text-lg font-bold text-ink flex items-center gap-2">
+                    <Disc className="w-5 h-5 text-accent" />
                     <span>Evidence Source Selection</span>
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <p className="text-xs text-dim dark:text-dim mt-1">
                     Select an evidence folder/directory or a forensic disk image (.E01, .VHDX, .RAW), then click <strong>Process Evidence</strong> below to start immediately.
                   </p>
                 </div>
 
-                <div className="space-y-4 p-5 bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded">
+                <div className="space-y-4 p-5 bg-panel border border-line rounded">
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <button
                       type="button"
@@ -1224,7 +1224,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         setSourceType('folder');
                         openInAppBrowser('evidence', 'folder');
                       }}
-                      className="flex items-center gap-2 px-4 py-2 bg-[#0284c7] hover:bg-[#0369a1] text-white rounded text-xs font-bold transition-all border border-[#0369a1] shadow-2xs cursor-pointer"
+                      className="flex items-center gap-2 px-4 py-2 bg-btn hover:bg-btnh text-white rounded text-xs font-bold transition-all border border-btnh shadow-2xs cursor-pointer"
                     >
                       <FolderOpen className="w-4 h-4" />
                       <span>Browse Folder...</span>
@@ -1236,20 +1236,20 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         setSourceType('image');
                         openInAppBrowser('evidence', 'file');
                       }}
-                      className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] rounded text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                      className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-app hover:bg-panel2 border border-line text-ink rounded text-xs font-bold transition-all shadow-2xs cursor-pointer"
                     >
-                      <Disc className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+                      <Disc className="w-4 h-4 text-accent" />
                       <span>Browse Disk Image...</span>
                     </button>
                   </div>
 
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      <label className="text-xs font-semibold text-ink dark:text-ink/80">
                         Evidence Path:
                       </label>
                       {isValidatingPath && (
-                        <span className="text-[11px] text-[#0284c7] dark:text-[#38bdf8] flex items-center gap-1 font-mono">
+                        <span className="text-[11px] text-accent flex items-center gap-1 font-mono">
                           <RefreshCw className="w-3 h-3 animate-spin" />
                           <span>Validating source on disk...</span>
                         </span>
@@ -1264,7 +1264,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         setSourcePath(val);
                       }}
                       placeholder="e.g. C:\Evidence\TriageFolder or D:\Forensics\evidence_disk.E01"
-                      className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-3 py-2 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:border-[#0284c7] focus:outline-none"
+                      className="w-full bg-inset border border-line rounded px-3 py-2 text-xs text-ink font-mono focus:border-accent focus:outline-none"
                     />
 
                     {isTargetSameAsSource && (
@@ -1313,23 +1313,23 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
             {currentStep === 3 && (
               <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="p-3 px-4 border-b border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] flex items-center justify-between shrink-0">
+                <div className="p-3 px-4 border-b border-line bg-panel flex items-center justify-between shrink-0">
                   <div className="flex items-center gap-4">
                     <div>
-                      <h2 className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-2">
-                        <ListChecks className="w-5 h-5 text-[#0284c7] dark:text-[#38bdf8]" />
+                      <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                        <ListChecks className="w-5 h-5 text-accent" />
                         <span>Processing Options & Artifacts</span>
                       </h2>
                     </div>
 
-                    <div className="flex items-center gap-1 bg-[#f1f5f9] dark:bg-[#0f172a] p-0.5 rounded border border-[#cbd5e1] dark:border-[#334155]">
+                    <div className="flex items-center gap-1 bg-app p-0.5 rounded border border-line">
                       <button
                         type="button"
                         onClick={() => setStep3SubTab('artifacts')}
                         className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
                           step3SubTab === 'artifacts'
-                            ? 'bg-[#0284c7] text-white border border-[#0369a1] shadow-2xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                            ? 'bg-btn text-white border border-btnh shadow-2xs'
+                            : 'text-dim dark:text-dim hover:text-ink'
                         }`}
                       >
                         <ListChecks className="w-3.5 h-3.5" />
@@ -1341,8 +1341,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         onClick={() => setStep3SubTab('keywords')}
                         className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
                           step3SubTab === 'keywords'
-                            ? 'bg-[#0284c7] text-white border border-[#0369a1] shadow-2xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                            ? 'bg-btn text-white border border-btnh shadow-2xs'
+                            : 'text-dim dark:text-dim hover:text-ink'
                         }`}
                       >
                         <Hash className="w-3.5 h-3.5" />
@@ -1356,14 +1356,14 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleAllGlobally(true)}
-                        className="px-2.5 py-1 text-xs rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] transition-colors cursor-pointer"
+                        className="px-2.5 py-1 text-xs rounded bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink dark:text-ink/80 border border-line transition-colors cursor-pointer"
                       >
                         Select All
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleAllGlobally(false)}
-                        className="px-2.5 py-1 text-xs rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] transition-colors cursor-pointer"
+                        className="px-2.5 py-1 text-xs rounded bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink dark:text-ink/80 border border-line transition-colors cursor-pointer"
                       >
                         Deselect All
                       </button>
@@ -1372,8 +1372,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                 </div>
 
                 {step3SubTab === 'keywords' ? (
-                  <div className="flex-1 overflow-hidden p-4 bg-[#f1f5f9] dark:bg-[#0f172a]">
-                    <div className="h-full border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden bg-white dark:bg-[#1e293b] shadow-2xs flex flex-col">
+                  <div className="flex-1 overflow-hidden p-4 bg-app">
+                    <div className="h-full border border-line rounded overflow-hidden bg-panel shadow-2xs flex flex-col">
                       <KeywordManager
                         caseId=""
                         localStagingMode={true}
@@ -1387,7 +1387,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   <div ref={step3ContainerRef} className="flex-1 flex overflow-hidden relative">
                     <div
                       style={{ width: `${step3Left.width}px` }}
-                      className="bg-white dark:bg-[#1e293b] border-r border-[#cbd5e1] dark:border-[#334155] overflow-y-auto p-2 space-y-1 select-none shrink-0"
+                      className="bg-panel border-r border-line overflow-y-auto p-2 space-y-1 select-none shrink-0"
                     >
                       {ARTIFACT_CATEGORIES_CATALOG.map((cat) => {
                         const isSelected = selectedCategory === cat.category;
@@ -1401,12 +1401,12 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                             onClick={() => setSelectedCategory(cat.category)}
                             className={`w-full p-2 rounded flex items-center justify-between text-left transition-colors cursor-pointer border ${
                               isSelected
-                                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0f172a] dark:text-[#f8fafc] font-bold border-[#0284c7] dark:border-[#38bdf8] shadow-2xs'
-                                : 'text-[#0f172a] dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#334155] border-transparent'
+                                ? 'bg-sel text-ink font-bold border-accent shadow-2xs'
+                                : 'text-[#0f172a] dark:text-ink/80 hover:bg-inset dark:hover:bg-panel2 border-transparent'
                             }`}
                           >
                             <span className="text-xs truncate">{cat.category}</span>
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-slate-100 dark:bg-[#0f172a]">
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-line bg-inset dark:bg-app">
                               {catSelectedCount}/{totalInCat}
                             </span>
                           </button>
@@ -1421,7 +1421,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       isDragging={step3Left.isDragging}
                     />
 
-                    <div className="flex-1 overflow-y-auto p-6 bg-[#f1f5f9] dark:bg-[#0f172a] space-y-4 min-w-0">
+                    <div className="flex-1 overflow-y-auto p-6 bg-app space-y-4 min-w-0">
                       {/* Hidden DOM inputs keeping catalog checkboxes accessible for unselected categories */}
                       {selectedCategory !== 'Recovery, Carving & Bulk Extractor' && (
                         <div className="hidden" aria-hidden="true" style={{ display: 'none' }}>
@@ -1460,10 +1460,10 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
                       {activeCategoryObj && (
                         <>
-                          <div className="flex items-center justify-between border-b border-[#cbd5e1] dark:border-[#334155] pb-3">
+                          <div className="flex items-center justify-between border-b border-line pb-3">
                             <div>
-                              <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#f8fafc]">{activeCategoryObj.category}</h3>
-                              <span className="text-xs text-slate-500 font-mono">
+                              <h3 className="text-sm font-bold text-ink">{activeCategoryObj.category}</h3>
+                              <span className="text-xs text-dim font-mono">
                                 {activeSelectedCount} of {activeCategoryObj.items.length} artifacts active
                               </span>
                             </div>
@@ -1472,15 +1472,15 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => toggleCategoryAll(activeCategoryObj.category, true)}
-                                className="text-[11px] text-[#0284c7] dark:text-[#38bdf8] hover:underline cursor-pointer font-semibold"
+                                className="text-[11px] text-accent hover:underline cursor-pointer font-semibold"
                               >
                                 Select Category
                               </button>
-                              <span className="text-slate-300 dark:text-slate-600">|</span>
+                              <span className="text-slate-300 dark:text-dim/60">|</span>
                               <button
                                 type="button"
                                 onClick={() => toggleCategoryAll(activeCategoryObj.category, false)}
-                                className="text-[11px] text-slate-500 hover:underline cursor-pointer"
+                                className="text-[11px] text-dim hover:underline cursor-pointer"
                               >
                                 Deselect Category
                               </button>
@@ -1495,8 +1495,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                   key={item.id}
                                   className={`p-3 rounded border flex items-start gap-3 cursor-pointer select-none transition-colors ${
                                     isChecked
-                                      ? 'bg-white dark:bg-[#1e293b] border-[#0284c7] dark:border-[#38bdf8]'
-                                      : 'bg-white/60 dark:bg-[#1e293b]/60 border-[#cbd5e1] dark:border-[#334155] text-slate-500'
+                                      ? 'bg-panel border-accent'
+                                      : 'bg-white/60 dark:bg-panel/60 border-line text-dim'
                                   }`}
                                 >
                                   <input
@@ -1504,18 +1504,18 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                     data-testid={`artifact-checkbox-${item.id}`}
                                     checked={isChecked}
                                     onChange={() => toggleArtifact(item.id)}
-                                    className="mt-0.5 rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] focus:ring-0 w-4 h-4 cursor-pointer"
+                                    className="mt-0.5 rounded border-line text-accent focus:ring-0 w-4 h-4 cursor-pointer"
                                   />
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2">
-                                      <span className={`text-xs font-bold ${isChecked ? 'text-[#0f172a] dark:text-[#f8fafc]' : 'text-slate-500'}`}>
+                                      <span className={`text-xs font-bold ${isChecked ? 'text-ink' : 'text-dim'}`}>
                                         {item.name}
                                       </span>
-                                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-[#0f172a] text-[#0284c7] dark:text-[#38bdf8] border border-[#cbd5e1] dark:border-[#334155]">
+                                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-inset dark:bg-app text-accent border border-line">
                                         {item.tool}
                                       </span>
                                     </div>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">{item.desc}</p>
+                                    <p className="text-[11px] text-dim dark:text-dim mt-0.5 leading-snug">{item.desc}</p>
                                   </div>
                                 </label>
                               );
@@ -1531,13 +1531,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
             {currentStep === 4 && (
               <div className="flex-1 flex flex-col overflow-hidden p-6 space-y-4">
-                <div className="p-4 bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded space-y-3 shadow-2xs">
+                <div className="p-4 bg-panel border border-line rounded space-y-3 shadow-2xs">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-3">
                         <span
                           data-testid="processing-case-name"
-                          className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc] truncate"
+                          className="text-base font-bold text-ink truncate"
                         >
                           {displayCaseName}
                         </span>
@@ -1556,7 +1556,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                           {statusData?.status || 'IDLE'}
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] font-mono text-dim dark:text-dim">
                         {caseNumber && <span>Ticket: {caseNumber}</span>}
                         {examinerName && <span>Examiner: {examinerName}</span>}
                         {sourcePath && (
@@ -1574,7 +1574,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                           type="button"
                           onClick={handleStartProcessing}
                           disabled={isSubmitting}
-                          className="px-3.5 py-1.5 bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1.5 border border-[#0369a1] shadow-2xs transition-colors cursor-pointer"
+                          className="px-3.5 py-1.5 bg-btn hover:bg-btnh disabled:opacity-50 text-white rounded text-xs font-semibold flex items-center gap-1.5 border border-btnh shadow-2xs transition-colors cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                           <span>Re-Run Pipeline</span>
@@ -1584,22 +1584,22 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex justify-between text-xs font-mono text-slate-500 dark:text-slate-400">
+                    <div className="flex justify-between text-xs font-mono text-dim dark:text-dim">
                       <span className="truncate max-w-[500px]">
                         {statusData?.current_step ||
                           (isProcessingRunning ? 'Processing evidence...' : 'Ready to process evidence')}
                       </span>
-                      <span className="font-bold text-[#0284c7] dark:text-[#38bdf8]">{statusData?.progress || 0}%</span>
+                      <span className="font-bold text-accent">{statusData?.progress || 0}%</span>
                     </div>
 
-                    <div className="w-full bg-[#f1f5f9] dark:bg-[#0f172a] rounded h-2 overflow-hidden border border-[#cbd5e1] dark:border-[#334155]">
+                    <div className="w-full bg-app rounded h-2 overflow-hidden border border-line">
                       <div
                         className={`h-full transition-all duration-300 rounded ${
                           statusData?.status === 'FAILED' || statusData?.status === 'ERROR'
                             ? 'bg-[#991b1b]'
                             : statusData?.status === 'SUCCESS' || statusData?.status === 'COMPLETED'
                             ? 'bg-[#166534]'
-                            : 'bg-[#0284c7] dark:bg-[#38bdf8]'
+                            : 'bg-btn dark:bg-accent'
                         }`}
                         style={{ width: `${statusData?.progress || 0}%` }}
                       />
@@ -1614,12 +1614,12 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   )}
                 </div>
 
-                <div className="flex-1 flex flex-col bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden">
-                  <div className="p-3 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a] flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-2 text-xs font-bold text-[#0f172a] dark:text-[#f8fafc] uppercase font-mono">
-                      <Activity className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+                <div className="flex-1 flex flex-col bg-panel border border-line rounded overflow-hidden">
+                  <div className="p-3 border-b border-line bg-inset flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-2 text-xs font-bold text-ink uppercase font-mono">
+                      <Activity className="w-4 h-4 text-accent" />
                       <span>Module Execution Status Table</span>
-                      <span className="text-slate-500 font-normal">({filteredLogs.length} events logged)</span>
+                      <span className="text-dim font-normal">({filteredLogs.length} events logged)</span>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1630,14 +1630,14 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                           value={logSearch}
                           onChange={(e) => setLogSearch(e.target.value)}
                           placeholder="Search module logs..."
-                          className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] text-xs rounded pl-8 pr-3 py-1 font-mono focus:outline-none focus:border-[#0284c7] w-48"
+                          className="bg-panel border border-line text-ink text-xs rounded pl-8 pr-3 py-1 font-mono focus:outline-none focus:border-accent w-48"
                         />
                       </div>
 
                       <select
                         value={moduleFilter}
                         onChange={(e) => setModuleFilter(e.target.value)}
-                        className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] text-xs rounded px-2.5 py-1 font-mono focus:outline-none focus:border-[#0284c7]"
+                        className="bg-panel border border-line text-ink text-xs rounded px-2.5 py-1 font-mono focus:outline-none focus:border-accent"
                       >
                         <option value="ALL">All Status</option>
                         <option value="SUCCESS">Success Only</option>
@@ -1649,7 +1649,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsLogDrawerExpanded(!isLogDrawerExpanded)}
-                        className="px-2.5 py-1 rounded bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-panel hover:bg-panel2 text-ink dark:text-ink/80 border border-line text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                         title={isLogDrawerExpanded ? 'Collapse CLI Drawer' : 'Expand CLI Drawer'}
                       >
                         <Terminal className="w-3.5 h-3.5" />
@@ -1660,7 +1660,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
 
                   <div className="flex-1 overflow-y-auto">
                     {filteredLogs.length === 0 ? (
-                      <div className="p-8 text-center text-slate-500 text-xs italic">
+                      <div className="p-8 text-center text-dim text-xs italic">
                         {logs.length > 0
                           ? 'No module logs match the current search or status filter.'
                           : isProcessingRunning
@@ -1669,7 +1669,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       </div>
                     ) : (
                       <table className="w-full text-left text-xs border-collapse">
-                        <thead className="bg-[#f1f5f9] dark:bg-[#0f172a] text-slate-600 dark:text-slate-400 text-[11px] font-mono sticky top-0 border-b border-[#cbd5e1] dark:border-[#334155] select-none">
+                        <thead className="bg-app text-dim dark:text-dim text-[11px] font-mono sticky top-0 border-b border-line select-none">
                           <tr>
                             <th className="py-2 px-3 font-semibold">Module / Tool</th>
                             <th className="py-2 px-3 font-semibold">Command Executed</th>
@@ -1679,13 +1679,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                             <th className="py-2 px-3 font-semibold">Timestamp (UTC)</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155] font-sans">
+                        <tbody className="divide-y divide-line font-sans">
                           {filteredLogs.map((log) => (
-                            <tr key={log.log_id} className="hover:bg-slate-50 dark:hover:bg-[#334155]/50 transition-colors">
-                              <td className="py-2 px-3 font-mono font-bold text-[#0f172a] dark:text-[#f8fafc]">
+                            <tr key={log.log_id} className="hover:bg-panel2/50 transition-colors">
+                              <td className="py-2 px-3 font-mono font-bold text-ink">
                                 {log.module_name}
                               </td>
-                              <td className="py-2 px-3 font-mono text-slate-500 dark:text-slate-400 max-w-xs">
+                              <td className="py-2 px-3 font-mono text-dim dark:text-dim max-w-xs">
                                 <div className="truncate" title={log.command_executed}>
                                   {log.command_executed}
                                 </div>
@@ -1715,13 +1715,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                   {log.status}
                                 </span>
                               </td>
-                              <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">
+                              <td className="py-2 px-3 font-mono text-ink dark:text-ink/80">
                                 {formatDurationMs(log.duration_ms)}
                               </td>
-                              <td className="py-2 px-3 font-mono font-bold text-[#0284c7] dark:text-[#38bdf8]">
+                              <td className="py-2 px-3 font-mono font-bold text-accent">
                                 {log.rows_ingested.toLocaleString()}
                               </td>
-                              <td className="py-2 px-3 font-mono text-slate-500 text-[11px]">
+                              <td className="py-2 px-3 font-mono text-dim text-[11px]">
                                 {log.timestamp_utc ? log.timestamp_utc.slice(11, 19) : ''}
                               </td>
                             </tr>
@@ -1732,15 +1732,15 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   </div>
 
                   {isLogDrawerExpanded && (
-                    <div className="h-48 border-t border-[#cbd5e1] dark:border-[#334155] bg-slate-50 dark:bg-[#0f172a] p-3 font-mono text-xs overflow-y-auto space-y-1">
-                      <div className="text-slate-500 dark:text-slate-400 text-[11px] font-bold uppercase pb-1 border-b border-[#cbd5e1] dark:border-[#334155] flex justify-between">
+                    <div className="h-48 border-t border-line bg-panel2 dark:bg-app p-3 font-mono text-xs overflow-y-auto space-y-1">
+                      <div className="text-dim dark:text-dim text-[11px] font-bold uppercase pb-1 border-b border-line flex justify-between">
                         <span>Subprocess Terminal Output</span>
                         <span>Exit Codes & Diagnostics</span>
                       </div>
                       {filteredLogs.map((l) => (
-                        <div key={l.log_id} className="text-slate-600 dark:text-slate-400">
-                          <span className="text-[#0284c7] dark:text-[#38bdf8]">[{l.module_name}]</span>{' '}
-                          <span className="text-slate-800 dark:text-slate-200">$ {l.command_executed}</span>{' '}
+                        <div key={l.log_id} className="text-dim dark:text-dim">
+                          <span className="text-accent">[{l.module_name}]</span>{' '}
+                          <span className="text-ink dark:text-ink">$ {l.command_executed}</span>{' '}
                           <span className={l.exit_code === 0 ? 'text-[#166534] dark:text-emerald-400' : 'text-[#991b1b] dark:text-red-400'}>
                             (Exit: {l.exit_code}, {l.duration_ms}ms)
                           </span>
@@ -1756,13 +1756,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
             )}
 
             {/* Bottom Navigation Footer: Single-Click "Process Evidence" starts immediately without an extra confirmation step */}
-            <div className="h-14 bg-white dark:bg-[#1e293b] border-t border-[#cbd5e1] dark:border-[#334155] px-6 flex items-center justify-between shrink-0 select-none">
+            <div className="h-14 bg-panel border-t border-line px-6 flex items-center justify-between shrink-0 select-none">
               <div>
                 {currentStep > 1 && (
                   <button
                     type="button"
                     onClick={() => setCurrentStep((prev) => Math.max(1, prev - 1))}
-                    className="px-4 py-1.5 rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="px-4 py-1.5 rounded bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink dark:text-ink/80 border border-line text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Back</span>
@@ -1775,7 +1775,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                   <button
                     type="button"
                     onClick={() => setCurrentStep((prev) => Math.min(3, prev + 1))}
-                    className="px-4 py-1.5 rounded bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 text-xs font-semibold flex items-center gap-1.5 border border-[#cbd5e1] dark:border-[#334155] transition-colors cursor-pointer"
+                    className="px-4 py-1.5 rounded bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink dark:text-ink/80 text-xs font-semibold flex items-center gap-1.5 border border-line transition-colors cursor-pointer"
                   >
                     <span>{currentStep === 1 ? 'Next: Evidence Sources' : 'Next: Processing Options'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -1788,7 +1788,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     id="wft-auto-start-process-btn"
                     onClick={handleStartProcessing}
                     disabled={isSubmitting}
-                    className="px-5 py-2 rounded bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-2 border border-[#0369a1] shadow-2xs transition-colors cursor-pointer"
+                    className="px-5 py-2 rounded bg-btn hover:bg-btnh disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-2 border border-btnh shadow-2xs transition-colors cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>
@@ -1812,7 +1812,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       }
                     }}
                     title="Open Examine Artifacts view for this case"
-                    className="px-5 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 dark:disabled:text-slate-400 disabled:border-slate-300 dark:disabled:border-slate-600 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 border border-[#0369a1] shadow-2xs transition-colors cursor-pointer"
+                    className="px-5 py-1.5 rounded bg-btn hover:bg-btnh disabled:bg-line2 dark:disabled:bg-panel2 disabled:text-dim dark:disabled:text-dim disabled:border-line dark:disabled:border-line/70 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 border border-btnh shadow-2xs transition-colors cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>Examine Artifacts</span>

@@ -322,14 +322,14 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
   }, [data?.histogram]);
 
   return (
-    <div className="flex flex-col h-full bg-[#f1f5f9] dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] overflow-hidden select-none font-sans">
+    <div className="flex flex-col h-full bg-app text-ink overflow-hidden select-none font-sans">
       {/* Top Filter Toolbar */}
-      <div className="p-2.5 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-2xs">
+      <div className="p-2.5 bg-panel border-b border-line flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-2xs">
         <div className="flex items-center gap-2">
-          <Clock className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
-          <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">Chronological Super-Timeline</span>
+          <Clock className="w-4 h-4 text-accent" />
+          <span className="font-bold text-xs text-ink">Chronological Super-Timeline</span>
           {data && (
-            <span className="text-[11px] font-mono text-[#0284c7] dark:text-[#38bdf8]">
+            <span className="text-[11px] font-mono text-accent">
               ({displayedEvents.length.toLocaleString()} shown / {data.filtered_count.toLocaleString()} matched)
             </span>
           )}
@@ -338,7 +338,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
         {/* Filter Inputs */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* MACB Quick Filter Pills */}
-          <div className="flex items-center gap-0.5 bg-[#f8fafc] dark:bg-[#0f172a] p-0.5 rounded border border-[#cbd5e1] dark:border-[#334155]">
+          <div className="flex items-center gap-0.5 bg-inset p-0.5 rounded border border-line">
             {(['M', 'A', 'C', 'B'] as const).map((letter) => {
               const active = macbFilter.includes(letter);
               const titleMap = {
@@ -356,8 +356,8 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                   title={`Filter MACB: ${titleMap[letter]}`}
                   className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded cursor-pointer transition-colors ${
                     active
-                      ? 'bg-[#0284c7] text-white'
-                      : 'text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800'
+                      ? 'bg-btn text-white'
+                      : 'text-dim hover:bg-line2 dark:hover:bg-panel'
                   }`}
                 >
                   {letter}
@@ -371,10 +371,10 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
             type="button"
             data-testid="timeline-sort-toggle"
             onClick={() => setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            className="flex items-center gap-1 px-2 py-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-xs font-mono font-semibold cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2 py-1 rounded border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-xs font-mono font-semibold cursor-pointer transition-colors"
             title="Toggle chronological sort order (ASC / DESC)"
           >
-            <ArrowUpDown className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
+            <ArrowUpDown className="w-3 h-3 text-accent" />
             <span>{sortDir === 'desc' ? 'DESC ↓' : 'ASC ↑'}</span>
           </button>
 
@@ -382,7 +382,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] text-xs rounded px-2 py-1 font-mono focus:border-[#0284c7] focus:outline-none"
+            className="bg-white dark:bg-app border border-line text-ink text-xs rounded px-2 py-1 font-mono focus:border-accent focus:outline-none"
           >
             <option value="">All Categories</option>
             {TIMELINE_CATEGORIES.map((c) => (
@@ -403,25 +403,25 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                 if (e.key === 'Enter') setDebouncedSearch(searchInput);
               }}
               placeholder="Search timeline..."
-              className="w-full bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-7 pr-2 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 font-mono focus:border-[#0284c7] focus:outline-none"
+              className="w-full bg-white dark:bg-app border border-line rounded pl-7 pr-2 py-1 text-xs text-ink placeholder-slate-400 font-mono focus:border-accent focus:outline-none"
             />
           </div>
 
           {/* Date Range Pickers */}
-          <div className="flex items-center gap-1 text-xs font-mono text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-1 text-xs font-mono text-dim dark:text-dim">
             <span className="text-[10px]">From:</span>
             <input
               type="date"
               value={startTime.slice(0, 10)}
               onChange={(e) => setStartTime(e.target.value)}
-              className="bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-1.5 py-0.5 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:outline-none"
+              className="bg-white dark:bg-app border border-line rounded px-1.5 py-0.5 text-xs text-ink font-mono focus:outline-none"
             />
             <span className="text-[10px]">To:</span>
             <input
               type="date"
               value={endTime.slice(0, 10)}
               onChange={(e) => setEndTime(e.target.value)}
-              className="bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-1.5 py-0.5 text-xs text-[#0f172a] dark:text-[#f8fafc] font-mono focus:outline-none"
+              className="bg-white dark:bg-app border border-line rounded px-1.5 py-0.5 text-xs text-ink font-mono focus:outline-none"
             />
             {(startTime || endTime || category || searchInput || macbFilter.length > 0 || pivotState) && (
               <button
@@ -435,7 +435,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                   setMacbFilter([]);
                   handleClearPivot();
                 }}
-                className="text-[10px] text-[#0284c7] dark:text-[#38bdf8] hover:underline px-1 cursor-pointer font-semibold"
+                className="text-[10px] text-accent hover:underline px-1 cursor-pointer font-semibold"
               >
                 Reset
               </button>
@@ -443,15 +443,15 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
           </div>
 
           {/* Continuous View Badge & Refresh */}
-          <div className="flex items-center gap-2 text-xs font-mono pl-2 border-l border-[#cbd5e1] dark:border-[#334155]">
+          <div className="flex items-center gap-2 text-xs font-mono pl-2 border-l border-line">
             <button
               type="button"
               onClick={() => fetchTimeline(true)}
               disabled={isLoading}
-              className="p-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] transition-colors cursor-pointer"
+              className="p-1 rounded border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 transition-colors cursor-pointer"
               title="Refresh Timeline"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
         </div>
@@ -463,7 +463,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
           data-testid="timeline-pivot-banner"
           className="px-3 py-2 bg-sky-50 dark:bg-sky-950/50 border-b border-sky-300 dark:border-sky-800 flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex items-center gap-2 text-xs font-mono text-[#0369a1] dark:text-[#38bdf8]">
+          <div className="flex items-center gap-2 text-xs font-mono text-accent">
             <Crosshair className="w-4 h-4 shrink-0" />
             <span className="font-bold">
               Pivoting around {pivotState.aroundTimestamp.replace('T', ' ').slice(0, 19)} UTC (±{pivotState.windowMinutes}m)
@@ -479,8 +479,8 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                 }
                 className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold border cursor-pointer transition-colors ${
                   pivotState.windowMinutes === win
-                    ? 'bg-[#0284c7] text-white border-[#0284c7]'
-                    : 'bg-white dark:bg-[#0f172a] text-slate-600 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155] hover:border-[#0284c7]'
+                    ? 'bg-btn text-white border-accent'
+                    : 'bg-white dark:bg-app text-dim dark:text-ink/80 border-line hover:border-accent'
                 }`}
               >
                 {win === 60 ? '±1h' : `±${win}m`}
@@ -490,7 +490,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
               type="button"
               data-testid="timeline-clear-pivot-btn"
               onClick={handleClearPivot}
-              className="ml-1 px-2.5 py-0.5 rounded bg-white hover:bg-rose-50 dark:bg-[#0f172a] dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              className="ml-1 px-2.5 py-0.5 rounded bg-white hover:bg-rose-50 dark:bg-app dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
             >
               <X className="w-3 h-3" />
               <span>Clear Pivot</span>
@@ -501,10 +501,10 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
 
       {/* Date Histogram Visualization Bar */}
       {data?.histogram && data.histogram.length > 0 && (
-        <div className="bg-white dark:bg-[#1e293b] px-3 py-2 border-b border-[#cbd5e1] dark:border-[#334155] shrink-0">
-          <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 mb-1">
-            <span className="flex items-center gap-1 font-semibold text-[#0f172a] dark:text-[#f8fafc]">
-              <Activity className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
+        <div className="bg-panel px-3 py-2 border-b border-line shrink-0">
+          <div className="flex items-center justify-between text-[10px] font-mono text-dim dark:text-dim mb-1">
+            <span className="flex items-center gap-1 font-semibold text-ink">
+              <Activity className="w-3 h-3 text-accent" />
               Event Volume Distribution ({data.histogram.length} Active Days)
             </span>
             <span>Click bucket to filter range</span>
@@ -529,8 +529,8 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                   <div
                     className={`w-full rounded-t transition-all ${
                       isSelectedDay
-                        ? 'bg-[#0369a1] dark:bg-[#38bdf8] shadow-2xs'
-                        : 'bg-[#0284c7]/70 hover:bg-[#0284c7] dark:bg-[#38bdf8]/60 dark:hover:bg-[#38bdf8]'
+                        ? 'bg-btnh dark:bg-accent shadow-2xs'
+                        : 'bg-btn/70 hover:bg-btn dark:bg-accent/60 dark:hover:bg-accent'
                     }`}
                     style={{ height: `${heightPct}%` }}
                   />
@@ -544,10 +544,10 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
       {/* Main Content Split: Timeline Table & Selected Event Inspector */}
       <div ref={containerRef} className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
         {isLoading && (
-          <div className="absolute inset-0 bg-white/70 dark:bg-[#0f172a]/70 z-20 flex items-center justify-center">
+          <div className="absolute inset-0 bg-white/70 dark:bg-app/70 z-20 flex items-center justify-center">
             <div className="flex flex-col items-center gap-2">
-              <RefreshCw className="w-6 h-6 text-[#0284c7] dark:text-[#38bdf8] animate-spin" />
-              <span className="text-xs font-mono text-slate-600 dark:text-slate-300">Loading Super-Timeline...</span>
+              <RefreshCw className="w-6 h-6 text-accent animate-spin" />
+              <span className="text-xs font-mono text-dim dark:text-ink/80">Loading Super-Timeline...</span>
             </div>
           </div>
         )}
@@ -566,22 +566,22 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
               fetchTimeline(false);
             }
           }}
-          className="flex-1 overflow-y-auto bg-white dark:bg-[#1e293b]"
+          className="flex-1 overflow-y-auto bg-panel"
         >
           {error ? (
             <div className="p-8 text-center text-[#991b1b] dark:text-red-400 text-xs font-mono">{error}</div>
           ) : displayedEvents.length === 0 && !isLoading ? (
-            <div className="p-8 text-center text-slate-500 italic text-xs">
+            <div className="p-8 text-center text-dim italic text-xs">
               No timeline events found matching the active criteria.
             </div>
           ) : (
             <>
               <table className="w-full border-collapse text-left font-mono text-xs">
-                <thead className="sticky top-0 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] text-[10px] text-slate-600 dark:text-slate-400 uppercase tracking-wider z-10">
+                <thead className="sticky top-0 bg-app border-b border-line text-[10px] text-dim dark:text-dim uppercase tracking-wider z-10">
                   <tr>
                     <th
                       onClick={() => setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                      className="py-2 px-3 w-48 font-semibold cursor-pointer hover:text-[#0284c7] select-none"
+                      className="py-2 px-3 w-48 font-semibold cursor-pointer hover:text-accent select-none"
                       title="Click to toggle chronological sort direction"
                     >
                       Timestamp (UTC) {sortDir === 'desc' ? '↓' : '↑'}
@@ -593,7 +593,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                     <th className="py-2 px-3 font-semibold">Event Summary</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155]">
+                <tbody className="divide-y divide-line">
                   {displayedEvents.map((event) => {
                     const isSelected = selectedEvent?.timeline_id === event.timeline_id;
                     const macbFlags = deriveMacbFlags(event);
@@ -617,11 +617,11 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                         }}
                         className={`cursor-pointer transition-colors group ${
                           isSelected
-                            ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-l-4 border-l-[#0284c7] dark:border-l-[#38bdf8] text-[#0f172a] dark:text-[#f8fafc]'
-                            : 'hover:bg-slate-50 dark:hover:bg-[#334155]'
+                            ? 'bg-sel border-l-4 border-l-[#0284c7] dark:border-l-[#38bdf8] text-ink'
+                            : 'hover:bg-panel2'
                         }`}
                       >
-                        <td className="py-1.5 px-3 font-semibold whitespace-nowrap text-[11px] text-[#0f172a] dark:text-[#f8fafc]">
+                        <td className="py-1.5 px-3 font-semibold whitespace-nowrap text-[11px] text-ink">
                           <div className="flex items-center gap-1.5">
                             <span>{event.timestamp_utc?.replace('T', ' ').slice(0, 19)}</span>
                             {event.timestamp_utc && (
@@ -636,7 +636,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                                   });
                                 }}
                                 title="Pivot ±5m around this timestamp"
-                                className="opacity-70 hover:opacity-100 px-1 py-0.2 rounded bg-sky-100 hover:bg-sky-200 dark:bg-sky-950/60 text-[#0284c7] dark:text-[#38bdf8] text-[9px] font-bold cursor-pointer"
+                                className="opacity-70 hover:opacity-100 px-1 py-0.2 rounded bg-sky-100 hover:bg-sky-200 dark:bg-sky-950/60 text-accent text-[9px] font-bold cursor-pointer"
                               >
                                 ±5m
                               </button>
@@ -662,7 +662,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                                   className={`w-4 h-4 inline-flex items-center justify-center rounded text-[9px] font-bold border ${
                                     on
                                       ? colorCls
-                                      : 'bg-slate-50 text-slate-300 border-slate-200 dark:bg-slate-900 dark:text-slate-600 dark:border-slate-800'
+                                      : 'bg-inset text-slate-300 border-line2 dark:bg-app dark:text-dim/60 dark:border-line/50'
                                   }`}
                                 >
                                   {on ? slot : '.'}
@@ -682,12 +682,12 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                         </td>
 
                         <td className="py-1.5 px-2">
-                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-[#334155] truncate max-w-[130px] inline-block">
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-white dark:bg-app text-ink dark:text-ink/80 border border-line truncate max-w-[130px] inline-block">
                             {event.timestamp_type}
                           </span>
                         </td>
 
-                        <td className="py-1.5 px-2 text-slate-600 dark:text-slate-400 text-[11px] truncate max-w-[120px]">
+                        <td className="py-1.5 px-2 text-dim dark:text-dim text-[11px] truncate max-w-[120px]">
                           {event.category}
                         </td>
 
@@ -700,7 +700,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                                   e.stopPropagation();
                                   onInspectEntity?.(event.primary_entity!);
                                 }}
-                                className="font-bold text-[#0284c7] dark:text-[#38bdf8] hover:underline truncate max-w-[170px] text-[11px] cursor-pointer text-left"
+                                className="font-bold text-accent hover:underline truncate max-w-[170px] text-[11px] cursor-pointer text-left"
                                 title={`Inspect "${event.primary_entity}" in Connections Graph`}
                               >
                                 {event.primary_entity}
@@ -711,7 +711,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                           </div>
                         </td>
 
-                        <td className="py-1.5 px-3 text-slate-700 dark:text-slate-300 text-[11px] truncate max-w-md">
+                        <td className="py-1.5 px-3 text-ink dark:text-ink/80 text-[11px] truncate max-w-md">
                           {event.summary || event.secondary_entity || '—'}
                         </td>
                       </tr>
@@ -721,7 +721,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
               </table>
 
               {isLoadingMore && (
-                <div className="py-4 text-center text-xs font-mono text-[#0284c7] flex items-center justify-center gap-2">
+                <div className="py-4 text-center text-xs font-mono text-accent flex items-center justify-center gap-2">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   <span>Loading more events in same page...</span>
                 </div>
@@ -745,22 +745,22 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
         {selectedEvent && (
           <div
             style={{ width: `${rightPane.width}px` }}
-            className="w-full lg:w-auto border-t lg:border-t-0 lg:border-l border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] p-3 flex flex-col gap-3 shrink-0 overflow-y-auto"
+            className="w-full lg:w-auto border-t lg:border-t-0 lg:border-l border-line bg-panel p-3 flex flex-col gap-3 shrink-0 overflow-y-auto"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-[#cbd5e1] dark:border-[#334155]">
-              <span className="text-xs font-bold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1.5">
-                <Info className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+            <div className="flex items-center justify-between pb-2 border-b border-line">
+              <span className="text-xs font-bold text-ink flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-accent" />
                 Event Inspector
               </span>
-              <span className="text-[10px] font-mono text-slate-500">
+              <span className="text-[10px] font-mono text-dim">
                 #{selectedEvent.timeline_id}
               </span>
             </div>
 
             <div className="flex flex-col gap-2 font-mono text-xs">
-              <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155] space-y-1.5">
-                <span className="text-[10px] text-slate-500 block">UTC TIMESTAMP &amp; WINDOW</span>
-                <span className="font-bold text-[#0f172a] dark:text-[#f8fafc] block">
+              <div className="bg-inset p-2 rounded border border-line space-y-1.5">
+                <span className="text-[10px] text-dim block">UTC TIMESTAMP &amp; WINDOW</span>
+                <span className="font-bold text-ink block">
                   {selectedEvent.timestamp_utc?.replace('T', ' ')}
                 </span>
                 {selectedEvent.timestamp_utc && (
@@ -776,7 +776,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                             windowMinutes: win,
                           })
                         }
-                        className="px-1.5 py-0.5 rounded bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-[#0284c7] dark:text-[#38bdf8] border border-sky-200 dark:border-sky-800 text-[10px] font-bold cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-accent border border-sky-200 dark:border-sky-800 text-[10px] font-bold cursor-pointer"
                       >
                         Window {win === 60 ? '±1h' : `±${win}m`}
                       </button>
@@ -785,32 +785,32 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                 )}
               </div>
 
-              <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155]">
-                <span className="text-[10px] text-slate-500 block">TIMESTAMP TYPE</span>
-                <span className="text-[#0284c7] dark:text-[#38bdf8] font-semibold">{selectedEvent.timestamp_type}</span>
+              <div className="bg-inset p-2 rounded border border-line">
+                <span className="text-[10px] text-dim block">TIMESTAMP TYPE</span>
+                <span className="text-accent font-semibold">{selectedEvent.timestamp_type}</span>
               </div>
 
-              <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155]">
-                <span className="text-[10px] text-slate-500 block">ARTIFACT / CATEGORY</span>
-                <span className="text-[#0f172a] dark:text-[#f8fafc] font-semibold">{selectedEvent.artifact_name}</span>
-                <span className="text-slate-500 dark:text-slate-400 text-[10px] block">({selectedEvent.category})</span>
+              <div className="bg-inset p-2 rounded border border-line">
+                <span className="text-[10px] text-dim block">ARTIFACT / CATEGORY</span>
+                <span className="text-ink font-semibold">{selectedEvent.artifact_name}</span>
+                <span className="text-dim dark:text-dim text-[10px] block">({selectedEvent.category})</span>
               </div>
 
               {selectedEvent.primary_entity && (
-                <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155]">
-                  <span className="text-[10px] text-slate-500 block">PRIMARY ENTITY</span>
+                <div className="bg-inset p-2 rounded border border-line">
+                  <span className="text-[10px] text-dim block">PRIMARY ENTITY</span>
                   <div className="mt-0.5 flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => onInspectEntity?.(selectedEvent.primary_entity!)}
-                      className="text-[#0284c7] dark:text-[#38bdf8] hover:underline font-bold truncate text-left cursor-pointer"
+                      className="text-accent hover:underline font-bold truncate text-left cursor-pointer"
                     >
                       {selectedEvent.primary_entity}
                     </button>
                     <button
                       type="button"
                       onClick={() => onInspectEntity?.(selectedEvent.primary_entity!)}
-                      className="p-1 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[#0284c7] dark:text-[#38bdf8] shrink-0 cursor-pointer"
+                      className="p-1 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-accent shrink-0 cursor-pointer"
                       title="Inspect in Connections Graph"
                     >
                       <Network className="w-3.5 h-3.5" />
@@ -820,22 +820,22 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
               )}
 
               {selectedEvent.secondary_entity && (
-                <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155]">
-                  <span className="text-[10px] text-slate-500 block">SECONDARY ENTITY</span>
+                <div className="bg-inset p-2 rounded border border-line">
+                  <span className="text-[10px] text-dim block">SECONDARY ENTITY</span>
                   <button
                     type="button"
                     onClick={() => onInspectEntity?.(selectedEvent.secondary_entity!)}
-                    className="text-slate-700 dark:text-slate-300 hover:text-[#0284c7] hover:underline break-words text-left cursor-pointer"
+                    className="text-ink dark:text-ink/80 hover:text-accent hover:underline break-words text-left cursor-pointer"
                   >
                     {selectedEvent.secondary_entity}
                   </button>
                 </div>
               )}
 
-              <div className="bg-[#f8fafc] dark:bg-[#0f172a] p-2 rounded border border-[#cbd5e1] dark:border-[#334155] space-y-1">
-                <span className="text-[10px] text-slate-500 block">SOURCE PROVENANCE</span>
+              <div className="bg-inset p-2 rounded border border-line space-y-1">
+                <span className="text-[10px] text-dim block">SOURCE PROVENANCE</span>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-700 dark:text-slate-300 block">
+                  <span className="text-ink dark:text-ink/80 block">
                     Table: <span className="font-bold">{selectedEvent.source_table}</span> (Row #{selectedEvent.source_row_id})
                   </span>
                   {onNavigateToArtifact && selectedEvent.source_table && (
@@ -844,7 +844,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                       onClick={() =>
                         onNavigateToArtifact(selectedEvent.source_table, selectedEvent.source_row_id)
                       }
-                      className="text-[10px] text-[#0284c7] dark:text-[#38bdf8] hover:underline inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                      className="text-[10px] text-accent hover:underline inline-flex items-center gap-0.5 cursor-pointer shrink-0"
                     >
                       <span>Open</span>
                       <ExternalLink className="w-2.5 h-2.5" />
@@ -852,7 +852,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                   )}
                 </div>
                 {selectedEvent.source_file && (
-                  <span className="text-[10px] text-slate-500 break-words block mt-0.5" title={selectedEvent.source_file}>
+                  <span className="text-[10px] text-dim break-words block mt-0.5" title={selectedEvent.source_file}>
                     File: {selectedEvent.source_file}
                   </span>
                 )}

@@ -45,6 +45,8 @@ rule CredDump_Mimikatz_Nanodump_LSASS {
         $m10 = "SafetyKatz" ascii wide nocase
         $m11 = "Invoke-Mimikatz" ascii wide nocase
         $ps_pebytes = "PEBytes" ascii wide nocase
+        $sd1 = "-just-dc" ascii wide nocase
+        $sd2 = "secretsdump" ascii wide nocase
     condition:
         (
             _wft_rcl_is_pe and filesize < 25MB and
@@ -52,6 +54,7 @@ rule CredDump_Mimikatz_Nanodump_LSASS {
         ) or (
             _wft_rcl_is_script_target and filesize < 10MB and (
                 ($m11 and ($ps_pebytes or any of ($m1,$m2, $m3,$m4, $m5,$m6))) or
+                ($sd1 and $sd2) or
                 2 of ($m1,$m2, $m3,$m4, $m5,$m6)
             )
         )
@@ -162,16 +165,22 @@ rule Ransomware_LockBit_BlackCat_And_RansomNotes {
     strings:
         $n1 = "YOUR FILES ARE ENCRYPTED" ascii wide nocase
         $n2 = "All your important files are encrypted" ascii wide nocase
+        $n3 = "Your files have been encrypted" ascii wide nocase
         $n4 = "README_TO_DECRYPT" ascii wide nocase
         $n5 = "HOW_TO_DECRYPT" ascii wide nocase
+        $n6 = "HOW TO RECOVER" ascii wide nocase
+        $n7 = "HOW TO RESTORE" ascii wide nocase
+        $n8 = "Your data has been encrypted" ascii wide nocase
         $l1 = "LockBit 3.0" ascii wide nocase
         $b1 = "ACCESS-ALPHV-HERE" ascii wide nocase
         $t2 = ".onion" ascii wide nocase
-        $tor = "Tor Browser" ascii wide nocase
         $decrypt_id = "personal ID" ascii wide nocase
     condition:
-        _wft_rcl_is_script_target and filesize < 200KB and
-        2 of ($n1, $n2,$n4, $n5,$l1, $b1) and$t2 and ($tor or$decrypt_id)
+        _wft_rcl_is_script_target and filesize < 200KB and (
+            2 of ($n*) or
+            (any of ($n1,$n2, $n3,$n8) and ($t2 or $decrypt_id)) or
+            (($l1 or $b1) and ($t2 or any of ($n*)))
+        )
 }
 
 rule Lateral_Movement_PsExec_Impacket_WMI {

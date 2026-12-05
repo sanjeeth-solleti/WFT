@@ -855,8 +855,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
           style={{ paddingLeft: `${depth * 14 + 4}px` }}
           className={`flex items-center gap-1 py-0.5 pr-2 text-xs cursor-pointer ${
             isSelected
-              ? 'bg-[#0284c7] text-white font-semibold'
-              : 'hover:bg-slate-200/70 dark:hover:bg-slate-800 text-[#0f172a] dark:text-[#f8fafc]'
+              ? 'bg-btn text-white font-semibold'
+              : 'hover:bg-line2/70 dark:hover:bg-panel text-ink'
           }`}
         >
           {hasKids ? (
@@ -877,7 +877,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
           {node.nodeType === 'image' ? (
             <Disc className="w-3.5 h-3.5 text-sky-500 shrink-0" />
           ) : node.nodeType === 'partition' || node.nodeType === 'volume' ? (
-            <HardDrive className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <HardDrive className="w-3.5 h-3.5 text-dim shrink-0" />
           ) : node.nodeType === 'vss' ? (
             <Layers className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
           ) : node.nodeType === 'carved' ? (
@@ -899,29 +899,29 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-[#1e293b] font-sans">
+    <div ref={containerRef} className="flex flex-col h-full w-full overflow-hidden bg-panel font-sans">
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* LEFT PANE: FTK IMAGER EVIDENCE TREE */}
         <aside
           style={{ width: `${leftWidth}px` }}
-          className="flex flex-col h-full bg-white dark:bg-[#1e293b] border-r border-[#cbd5e1] dark:border-[#334155] shrink-0 overflow-hidden"
+          className="flex flex-col h-full bg-panel border-r border-line shrink-0 overflow-hidden"
         >
-          <div className="h-8 px-2.5 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
-            <span className="text-[11px] font-bold tracking-wide text-slate-700 dark:text-slate-200">
+          <div className="h-8 px-2.5 bg-app border-b border-line flex items-center justify-between shrink-0">
+            <span className="text-[11px] font-bold tracking-wide text-ink dark:text-ink">
               Evidence Tree
             </span>
-            <button onClick={loadRootTree} className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer">
-              <RefreshCw className={`w-3 h-3 ${isTreeLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+            <button onClick={loadRootTree} className="p-0.5 text-slate-400 hover:text-ink dark:hover:text-ink cursor-pointer">
+              <RefreshCw className={`w-3 h-3 ${isTreeLoading ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
 
-          <div className="p-1.5 border-b border-[#e2e8f0] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
+          <div className="p-1.5 border-b border-line2 bg-inset">
             <input
               type="text"
               value={treeSearch}
               onChange={(e) => setTreeSearch(e.target.value)}
               placeholder="Filter tree folders..."
-              className="w-full text-xs px-2 py-1 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] focus:outline-none focus:border-[#0284c7]"
+              className="w-full text-xs px-2 py-1 rounded bg-panel border border-line focus:outline-none focus:border-accent"
             />
           </div>
 
@@ -941,10 +941,10 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
           {/* TOP-RIGHT: FTK FILE LIST */}
           <section
             style={{ height: `${topHeightPercent}%` }}
-            className="flex flex-col min-h-[140px] bg-white dark:bg-[#1e293b] overflow-hidden shrink-0"
+            className="flex flex-col min-h-[140px] bg-panel overflow-hidden shrink-0"
           >
-            <div className="h-8 px-2.5 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between gap-2 shrink-0">
-              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+            <div className="h-8 px-2.5 bg-app border-b border-line flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] font-bold text-ink dark:text-ink">
                 File List — {selectedNodeLabel}
               </span>
               <div className="flex items-center gap-1.5">
@@ -953,15 +953,15 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                   value={fileSearch}
                   onChange={(e) => setFileSearch(e.target.value)}
                   placeholder="Filter files..."
-                  className="text-xs px-2 py-0.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] w-48 focus:outline-none focus:border-[#0284c7]"
+                  className="text-xs px-2 py-0.5 rounded bg-panel border border-line w-48 focus:outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   onClick={() => setIsGlobalSearch((p) => !p)}
                   className={`px-2 py-0.5 text-[10px] font-bold rounded border cursor-pointer ${
                     isGlobalSearch
-                      ? 'bg-[#0284c7] text-white border-[#0369a1]'
-                      : 'bg-white dark:bg-[#1e293b] text-slate-600 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155]'
+                      ? 'bg-btn text-white border-btnh'
+                      : 'bg-panel text-dim dark:text-ink/80 border-line'
                   }`}
                 >
                   {isGlobalSearch ? 'All Partitions' : 'Active Folder'}
@@ -984,7 +984,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
               className="flex-1 overflow-auto"
             >
               <table className="table-fixed border-collapse text-left text-xs min-w-full">
-                <thead className="sticky top-0 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] z-10 text-[11px] font-semibold text-slate-700 dark:text-slate-200 select-none">
+                <thead className="sticky top-0 bg-app border-b border-line z-10 text-[11px] font-semibold text-ink dark:text-ink select-none">
                   <tr>
                     {[
                       { key: 'name', label: 'Name', align: 'text-left' },
@@ -997,12 +997,12 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                       <th
                         key={col.key}
                         style={{ width: `${colWidths[col.key]}px` }}
-                        className={`relative px-2.5 py-1.5 border-r border-[#cbd5e1] dark:border-[#334155] whitespace-nowrap overflow-hidden text-ellipsis ${col.align}`}
+                        className={`relative px-2.5 py-1.5 border-r border-line whitespace-nowrap overflow-hidden text-ellipsis ${col.align}`}
                       >
                         <span>{col.label}</span>
                         <div
                           onMouseDown={(e) => startColumnResize(col.key, e)}
-                          className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-[#0284c7]/60"
+                          className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-btn/60"
                         />
                       </th>
                     ))}
@@ -1049,13 +1049,13 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                               filePath: resolvedRowPath,
                             });
                           }}
-                          className={`cursor-pointer border-b border-[#e2e8f0] dark:border-[#334155] ${
+                          className={`cursor-pointer border-b border-line2 ${
                             isSelected
-                              ? 'bg-[#0284c7] text-white'
-                              : 'hover:bg-sky-50 dark:hover:bg-slate-800/70 text-[#0f172a] dark:text-[#f8fafc]'
+                              ? 'bg-btn text-white'
+                              : 'hover:bg-sky-50 dark:hover:bg-panel/70 text-ink'
                           }`}
                         >
-                          <td className="px-2.5 py-1 border-r border-[#e2e8f0] dark:border-[#334155] overflow-hidden">
+                          <td className="px-2.5 py-1 border-r border-line2 overflow-hidden">
                             <div className="flex items-center gap-1.5 min-w-0">
                               {file.is_directory ? (
                                 <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -1069,16 +1069,16 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                               </span>
                             </div>
                           </td>
-                          <td className="px-2.5 py-1 border-r border-[#e2e8f0] dark:border-[#334155] text-right whitespace-nowrap font-mono text-[11px]">
+                          <td className="px-2.5 py-1 border-r border-line2 text-right whitespace-nowrap font-mono text-[11px]">
                             {file.is_directory ? '' : formatFileSize(file.file_size)}
                           </td>
-                          <td className="px-2.5 py-1 border-r border-[#e2e8f0] dark:border-[#334155] whitespace-nowrap text-[11px]">
+                          <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap text-[11px]">
                             {file.is_directory ? 'File folder' : file.extension ? `${file.extension.toUpperCase()} File` : 'File'}
                           </td>
-                          <td className="px-2.5 py-1 border-r border-[#e2e8f0] dark:border-[#334155] whitespace-nowrap font-mono text-[11px]">
+                          <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap font-mono text-[11px]">
                             {formatFtkTimestamp(file.si_accessed)}
                           </td>
-                          <td className="px-2.5 py-1 border-r border-[#e2e8f0] dark:border-[#334155] whitespace-nowrap font-mono text-[11px]">
+                          <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap font-mono text-[11px]">
                             {formatFtkTimestamp(file.si_created)}
                           </td>
                           <td className="px-2.5 py-1 whitespace-nowrap font-mono text-[11px]">
@@ -1100,8 +1100,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
           />
 
           {/* BOTTOM-RIGHT: FULL-WIDTH FTK HEX / TEXT / NTFS PROPERTIES VIEWER */}
-          <section className="flex-1 flex flex-col min-h-[140px] bg-white dark:bg-[#1e293b] overflow-hidden">
-            <div className="h-8 px-2.5 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+          <section className="flex-1 flex flex-col min-h-[140px] bg-panel overflow-hidden">
+            <div className="h-8 px-2.5 bg-app border-b border-line flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1">
                 {[
                   { id: 'hex', label: 'Hex Viewer', icon: Binary },
@@ -1117,8 +1117,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                       onClick={() => setViewerTab(t.id as any)}
                       className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded cursor-pointer ${
                         viewerTab === t.id
-                          ? 'bg-[#0284c7] text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                          ? 'bg-btn text-white'
+                          : 'text-dim dark:text-ink/80 hover:bg-line2 dark:hover:bg-panel'
                       }`}
                     >
                       <Icon className="w-3 h-3" />
@@ -1133,7 +1133,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                   type="button"
                   onClick={handleBookmarkFile}
                   disabled={isBookmarking}
-                  className="px-2 py-0.5 text-[11px] font-semibold rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155] flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-0.5 text-[11px] font-semibold rounded bg-panel border border-line hover:bg-inset dark:hover:bg-panel2 flex items-center gap-1 cursor-pointer"
                 >
                   <Bookmark className="w-3 h-3 text-amber-500" />
                   <span>{bookmarkSuccess ? 'Bookmarked!' : 'Bookmark'}</span>
@@ -1157,21 +1157,21 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                   return (
                     <div className="space-y-3 font-sans text-xs max-w-5xl">
                       <div className="grid grid-cols-4 gap-3">
-                        <div className="p-2.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
+                        <div className="p-2.5 rounded border border-line bg-inset">
                           <span className="text-[10px] text-slate-400 font-bold uppercase block">MFT Entry #</span>
-                          <span className="font-mono font-bold text-[#0284c7]">{mftEntry ?? 'N/A'}</span>
+                          <span className="font-mono font-bold text-accent">{mftEntry ?? 'N/A'}</span>
                         </div>
-                        <div className="p-2.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
+                        <div className="p-2.5 rounded border border-line bg-inset">
                           <span className="text-[10px] text-slate-400 font-bold uppercase block">Sequence #</span>
                           <span className="font-mono font-bold">{selectedFile.sequence_number ?? 'N/A'}</span>
                         </div>
-                        <div className="p-2.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
+                        <div className="p-2.5 rounded border border-line bg-inset">
                           <span className="text-[10px] text-slate-400 font-bold uppercase block">Allocation Status</span>
                           <span className={`font-bold ${!isDeleted ? 'text-emerald-600' : 'text-rose-600'}`}>
                             {!isDeleted ? 'ALLOCATED' : 'DELETED'}
                           </span>
                         </div>
-                        <div className="p-2.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a] flex flex-col justify-center">
+                        <div className="p-2.5 rounded border border-line bg-inset flex flex-col justify-center">
                           <span className="text-[10px] text-slate-400 font-bold uppercase block">Clock Integrity</span>
                           {isTimestomped ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 font-bold text-[10px] w-fit">
@@ -1188,16 +1188,16 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                       </div>
 
                       {/* 8-Timestamp $STANDARD_INFORMATION (0x10) vs $FILE_NAME (0x30) MACB Table */}
-                      <div className="rounded border border-[#cbd5e1] dark:border-[#334155] overflow-hidden">
+                      <div className="rounded border border-line overflow-hidden">
                         <table className="w-full text-left border-collapse text-xs">
-                          <thead className="bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] text-[10.5px] uppercase text-slate-600 dark:text-slate-300">
+                          <thead className="bg-app border-b border-line text-[10.5px] uppercase text-dim dark:text-ink/80">
                             <tr>
                               <th className="px-3 py-1.5 font-bold w-40">MACB Attribute</th>
                               <th className="px-3 py-1.5 font-bold">$STANDARD_INFORMATION (0x10)</th>
                               <th className="px-3 py-1.5 font-bold">$FILE_NAME (0x30)</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155] font-mono text-[11px]">
+                          <tbody className="divide-y divide-line font-mono text-[11px]">
                             <tr>
                               <td className="px-3 py-1.5 font-sans font-semibold text-amber-700 dark:text-amber-400">M — Modified</td>
                               <td className="px-3 py-1.5">{formatFtkTimestamp(selectedFile.si_modified) || '—'}</td>
@@ -1222,7 +1222,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                         </table>
                       </div>
 
-                      <div className="p-2.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a] flex items-center justify-between gap-2">
+                      <div className="p-2.5 rounded border border-line bg-inset flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <span className="text-[10px] font-sans text-slate-400 font-bold uppercase block">
                             Full Evidence Path
@@ -1237,7 +1237,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                               setCopiedKey('fs_path');
                               setTimeout(() => setCopiedKey(null), 1500);
                             }}
-                            className="px-2 py-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                            className="px-2 py-1 rounded border border-line bg-panel hover:bg-panel2 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                           >
                             {copiedKey === 'fs_path' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                             <span>{copiedKey === 'fs_path' ? 'Copied' : 'Copy'}</span>
@@ -1246,7 +1246,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onInspectEntity(selectedFile.file_name, 'file')}
-                              className="px-2.5 py-1 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1 rounded bg-btn hover:bg-btnh text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                             >
                               <Network className="w-3 h-3" />
                               <span>Inspect in Graph</span>
@@ -1260,8 +1260,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
               ) : viewerTab === 'hex' ? (
                 hexData && hexData.lines.length > 0 ? (
                   <div className="flex flex-col gap-2">
-                    <div className="sticky top-0 z-10 bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 font-sans text-[11px]">
-                      <span className="font-mono text-slate-600 dark:text-slate-300">
+                    <div className="sticky top-0 z-10 bg-inset border border-line rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 font-sans text-[11px]">
+                      <span className="font-mono text-dim dark:text-ink/80">
                         Offset <strong>0x{hexOffset.toString(16).padStart(8, '0').toUpperCase()}</strong> —{' '}
                         {Math.min(hexOffset + 4096, hexData.file_size).toLocaleString()} / {hexData.file_size.toLocaleString()} B ({hexData.lines.length} rows)
                       </span>
@@ -1270,7 +1270,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                           type="button"
                           disabled={hexOffset === 0 || isHexLoading}
                           onClick={() => loadHexPage(selectedFile, Math.max(0, hexOffset - 4096))}
-                          className="px-2 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] disabled:opacity-40 flex items-center gap-1 cursor-pointer font-semibold"
+                          className="px-2 py-0.5 rounded border border-line bg-panel disabled:opacity-40 flex items-center gap-1 cursor-pointer font-semibold"
                         >
                           <ArrowLeft className="w-3 h-3" />
                           <span>Prev 4KB</span>
@@ -1279,7 +1279,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                           type="button"
                           disabled={hexOffset + 4096 >= hexData.file_size || isHexLoading}
                           onClick={() => loadHexPage(selectedFile, hexOffset + 4096)}
-                          className="px-2 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] disabled:opacity-40 flex items-center gap-1 cursor-pointer font-semibold"
+                          className="px-2 py-0.5 rounded border border-line bg-panel disabled:opacity-40 flex items-center gap-1 cursor-pointer font-semibold"
                         >
                           <span>Next 4KB</span>
                           <ArrowRight className="w-3 h-3" />
@@ -1290,11 +1290,11 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                             value={hexJumpInput}
                             onChange={(e) => setHexJumpInput(e.target.value)}
                             placeholder="Jump (e.g. 0x0040)"
-                            className="w-32 px-2 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] font-mono text-[11px] focus:outline-none focus:border-[#0284c7]"
+                            className="w-32 px-2 py-0.5 rounded border border-line bg-panel font-mono text-[11px] focus:outline-none focus:border-accent"
                           />
                           <button
                             type="submit"
-                            className="px-2 py-0.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-btn hover:bg-btnh text-white font-semibold cursor-pointer"
                           >
                             Go
                           </button>
@@ -1306,8 +1306,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                       {hexData.lines.map((line) => (
                         <div key={line.offset} className="flex items-center leading-relaxed hover:bg-sky-50 dark:hover:bg-sky-950/30 px-1">
                           <span className="w-24 text-slate-400 font-bold shrink-0">{line.offset_hex}</span>
-                          <span className="w-[420px] text-[#0f172a] dark:text-[#f8fafc] shrink-0 tracking-wider">{line.hex_bytes}</span>
-                          <span className="text-emerald-700 dark:text-emerald-400 whitespace-pre pl-4 border-l border-[#cbd5e1] dark:border-[#334155]">
+                          <span className="w-[420px] text-ink shrink-0 tracking-wider">{line.hex_bytes}</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 whitespace-pre pl-4 border-l border-line">
                             {line.ascii_repr}
                           </span>
                         </div>
@@ -1329,7 +1329,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                 </pre>
               ) : (
                 <div className="flex flex-col gap-2">
-                  <div className="sticky top-0 z-10 bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-2.5 py-1.5 flex items-center justify-between gap-2 font-sans text-xs">
+                  <div className="sticky top-0 z-10 bg-inset border border-line rounded px-2.5 py-1.5 flex items-center justify-between gap-2 font-sans text-xs">
                     <div className="relative flex-1 max-w-md">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
                       <input
@@ -1337,11 +1337,11 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                         value={stringsFilter}
                         onChange={(e) => setStringsFilter(e.target.value)}
                         placeholder="Filter extracted ASCII / UTF-16LE strings..."
-                        className="w-full pl-8 pr-2 py-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] text-xs focus:outline-none focus:border-[#0284c7]"
+                        className="w-full pl-8 pr-2 py-1 rounded border border-line bg-panel text-xs focus:outline-none focus:border-accent"
                       />
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] font-mono text-[11px] font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-panel border border-line font-mono text-[11px] font-semibold">
                         {filteredStrings.length.toLocaleString()} / {extractedStrings.length.toLocaleString()} strings
                       </span>
                       <button
@@ -1352,7 +1352,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                           setCopiedKey('strings_all');
                           setTimeout(() => setCopiedKey(null), 1500);
                         }}
-                        className="px-2 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-0.5 rounded border border-line bg-panel hover:bg-panel2 disabled:opacity-40 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                       >
                         {copiedKey === 'strings_all' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                         <span>{copiedKey === 'strings_all' ? 'Copied' : 'Copy'}</span>
@@ -1376,7 +1376,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
       </div>
 
       {/* BOTTOM STATUS BAR */}
-      <div className="h-6 px-3 bg-[#f1f5f9] dark:bg-[#0f172a] border-t border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between text-[11px] font-mono text-slate-600 dark:text-slate-300 shrink-0">
+      <div className="h-6 px-3 bg-app border-t border-line flex items-center justify-between text-[11px] font-mono text-dim dark:text-ink/80 shrink-0">
         <span>
           Listed: {displayedFiles.length.toLocaleString()} / {totalFiles.toLocaleString()} | Selected:{' '}
           {selectedFile ? selectedFile.file_name : 'None'}

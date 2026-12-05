@@ -132,12 +132,12 @@ export function matchContentType(artifact: ArtifactItem, types: string[]): boole
 }
 
 export const TAG_OPTIONS = [
-  { id: 'Key Evidence', label: 'Key Evidence', color: 'bg-slate-100 text-[#0284c7] border-[#cbd5e1] dark:bg-slate-800 dark:text-[#38bdf8] dark:border-slate-700' },
+  { id: 'Key Evidence', label: 'Key Evidence', color: 'bg-inset text-accent border-line dark:bg-panel dark:text-accent dark:border-line' },
   { id: 'Malware', label: 'Malware', color: 'bg-red-50 text-[#991b1b] border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800' },
-  { id: 'Initial Access', label: 'Initial Access', color: 'bg-slate-100 text-slate-800 border-[#cbd5e1] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700' },
-  { id: 'Persistence', label: 'Persistence', color: 'bg-slate-100 text-slate-800 border-[#cbd5e1] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700' },
-  { id: 'Lateral Movement', label: 'Lateral Movement', color: 'bg-slate-100 text-slate-800 border-[#cbd5e1] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700' },
-  { id: 'Exfiltration', label: 'Exfiltration', color: 'bg-slate-100 text-slate-800 border-[#cbd5e1] dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700' },
+  { id: 'Initial Access', label: 'Initial Access', color: 'bg-inset text-ink border-line' },
+  { id: 'Persistence', label: 'Persistence', color: 'bg-inset text-ink border-line' },
+  { id: 'Lateral Movement', label: 'Lateral Movement', color: 'bg-inset text-ink border-line' },
+  { id: 'Exfiltration', label: 'Exfiltration', color: 'bg-inset text-ink border-line' },
 ];
 
 export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
@@ -451,18 +451,18 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
     <>
       <div
         ref={barRef}
-        className="h-11 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] px-4 flex items-center justify-between select-none z-20 shrink-0 font-sans shadow-2xs relative"
+        className="h-11 bg-panel border-b border-line px-4 flex items-center justify-between select-none z-20 shrink-0 font-sans shadow-2xs relative"
       >
         <div className="flex items-center gap-2 overflow-visible py-1 shrink-0">
           <button
             onClick={(e) => toggleDropdown('artifacts', e, 320)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               filterState.artifactTable
-                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] text-[#0369a1] dark:text-[#38bdf8] font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                ? 'bg-sel border-accent text-accent font-semibold'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
-            <Layers className="w-3 h-3 text-slate-500" />
+            <Layers className="w-3 h-3 text-dim" />
             <span className="max-w-[140px] truncate" title={artifactButtonLabel}>
               {artifactButtonLabel}
             </span>
@@ -474,7 +474,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               selectedRegRipperPlugin
                 ? 'bg-purple-100 dark:bg-purple-950/70 border-purple-500 text-purple-800 dark:text-purple-300 font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
             <Cpu className="w-3 h-3 text-purple-600 dark:text-purple-400" />
@@ -492,11 +492,11 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             onClick={(e) => toggleDropdown('content', e, 320)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               filterState.contentTypes.length > 0
-                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] text-[#0369a1] dark:text-[#38bdf8] font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                ? 'bg-sel border-accent text-accent font-semibold'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
-            <FileType className="w-3 h-3 text-slate-500" />
+            <FileType className="w-3 h-3 text-dim" />
             <span>
               Content types
               {filterState.contentTypes.length > 0 ? ` (${filterState.contentTypes.length})` : ''}
@@ -508,11 +508,11 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             onClick={(e) => toggleDropdown('date', e, 280)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               filterState.dateRange.preset !== 'all'
-                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] text-[#0369a1] dark:text-[#38bdf8] font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                ? 'bg-sel border-accent text-accent font-semibold'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
-            <Calendar className="w-3 h-3 text-slate-500" />
+            <Calendar className="w-3 h-3 text-dim" />
             <span>
               {filterState.dateRange.preset === 'all'
                 ? 'Date & Time'
@@ -527,11 +527,11 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             onClick={(e) => toggleDropdown('keywords', e, 300)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               filterState.keywords.length > 0
-                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] text-[#0369a1] dark:text-[#38bdf8] font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                ? 'bg-sel border-accent text-accent font-semibold'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
-            <Hash className="w-3 h-3 text-slate-500" />
+            <Hash className="w-3 h-3 text-dim" />
             <span>
               Keyword lists
               {filterState.keywords.length > 0 ? ` (${filterState.keywords.length})` : ''}
@@ -543,11 +543,11 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             onClick={(e) => toggleDropdown('tags', e, 280)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
               filterState.tags.length > 0 || filterState.bookmarkedOnly
-                ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] border-[#0284c7] text-[#0369a1] dark:text-[#38bdf8] font-semibold'
-                : 'bg-white dark:bg-[#0f172a] hover:bg-slate-50 dark:hover:bg-[#334155] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+                ? 'bg-sel border-accent text-accent font-semibold'
+                : 'bg-white dark:bg-app hover:bg-panel2 border-line text-ink'
             }`}
           >
-            <Tag className="w-3 h-3 text-slate-500" />
+            <Tag className="w-3 h-3 text-dim" />
             <span>
               Tags & Bookmarks
               {filterState.tags.length + (filterState.bookmarkedOnly ? 1 : 0) > 0
@@ -588,7 +588,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
               }
             }}
             placeholder="Global search evidence, hashes, paths..."
-            className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] focus:border-[#0284c7] rounded pl-9 pr-7 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0284c7] font-sans shadow-2xs"
+            className="w-full bg-inset border border-line focus:border-accent rounded pl-9 pr-7 py-1 text-xs text-ink placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-accent font-sans shadow-2xs"
           />
           {(searchDraft || filterState.search) && (
             <button
@@ -597,7 +597,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                 setSearchDraft('');
                 onFilterChange({ ...latestFilterRef.current, search: '' });
               }}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-2.5 top-2 text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer"
               title="Clear search"
             >
               <X className="w-3.5 h-3.5" />
@@ -615,12 +615,12 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
             left: dropdownPos.left,
             zIndex: 9999,
           }}
-          className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-md shadow-2xl p-2 font-sans text-xs animate-in fade-in zoom-in-95 duration-150"
+          className="bg-panel border border-line rounded-md shadow-2xl p-2 font-sans text-xs animate-in fade-in zoom-in-95 duration-150"
         >
           {activeDropdown === 'artifacts' && (
             <div className="w-80">
-              <div className="px-2 py-1 border-b border-[#cbd5e1] dark:border-[#334155] mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="px-2 py-1 border-b border-line mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase text-dim">
                   Select Artifact Table
                 </span>
                 <span className="text-[10px] font-mono text-slate-400">
@@ -636,7 +636,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     onChange={(e) => setArtifactSearch(e.target.value)}
                     placeholder="Search artifacts..."
                     autoFocus
-                    className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#0284c7]"
+                    className="w-full bg-inset border border-line rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 </div>
               </div>
@@ -650,15 +650,15 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                   }}
                   className={`w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between font-bold cursor-pointer transition-colors ${
                     !filterState.artifactTable
-                      ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8]'
-                      : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                      ? 'bg-sel text-accent'
+                      : 'hover:bg-inset dark:hover:bg-panel2'
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+                    <Layers className="w-3.5 h-3.5 text-accent" />
                     <span>(Show All Evidence / All Artifacts)</span>
                   </div>
-                  <span className="font-mono text-[10px] text-slate-500">
+                  <span className="font-mono text-[10px] text-dim">
                     ({totalAllRows.toLocaleString()})
                   </span>
                 </button>
@@ -683,13 +683,13 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                         }}
                         className={`w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold'
-                            : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                            ? 'bg-sel text-accent font-bold'
+                            : 'hover:bg-inset dark:hover:bg-panel2'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0 pr-2">
                           {isSelected ? (
-                            <Check className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+                            <Check className="w-3 h-3 text-accent shrink-0" />
                           ) : (
                             <span className="w-3 h-3 shrink-0" />
                           )}
@@ -700,7 +700,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                             </span>
                           </div>
                         </div>
-                        <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                        <span className="font-mono text-[10px] text-dim shrink-0">
                           ({a.row_count.toLocaleString()})
                         </span>
                       </button>
@@ -712,10 +712,10 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
           {activeDropdown === 'regripper' && (
             <div className="w-96">
-              <div className="px-2 py-1 border-b border-[#cbd5e1] dark:border-[#334155] mb-2 flex items-center justify-between">
+              <div className="px-2 py-1 border-b border-line mb-2 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <Cpu className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                  <span className="text-[11px] font-bold uppercase text-slate-700 dark:text-slate-300">
+                  <span className="text-[11px] font-bold uppercase text-ink dark:text-ink/80">
                     RegRipper Plugins
                   </span>
                 </div>
@@ -730,7 +730,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                         setDropdownPos(null);
                         onNavigateToRegRipper();
                       }}
-                      className="text-[10px] font-semibold text-[#0284c7] hover:underline flex items-center gap-0.5 cursor-pointer"
+                      className="text-[10px] font-semibold text-accent hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
                       <span>Open Tab</span>
                       <ExternalLink className="w-2.5 h-2.5" />
@@ -747,13 +747,13 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     value={regripperSearch}
                     onChange={(e) => setRegripperSearch(e.target.value)}
                     placeholder="Search plugins, MITRE tags, descriptions..."
-                    className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:border-purple-500 font-sans"
+                    className="w-full bg-inset border border-line rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:border-purple-500 font-sans"
                     autoFocus
                   />
                   {regripperSearch && (
                     <button
                       onClick={() => setRegripperSearch('')}
-                      className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600"
+                      className="absolute right-2 top-1.5 text-slate-400 hover:text-dim"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -769,7 +769,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     className={`px-1.5 py-0.5 text-[9.5px] font-mono font-semibold rounded cursor-pointer transition-colors ${
                       regripperHive === h
                         ? 'bg-purple-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        : 'bg-inset dark:bg-panel text-dim dark:text-dim hover:bg-line2 dark:hover:bg-panel2'
                     }`}
                   >
                     {h}
@@ -806,7 +806,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                         className={`w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between cursor-pointer transition-colors ${
                           isSelected
                             ? 'bg-purple-100 dark:bg-purple-950/70 text-purple-900 dark:text-purple-200 font-bold'
-                            : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                            : 'hover:bg-inset dark:hover:bg-panel2'
                         }`}
                       >
                         <div className="min-w-0 pr-2 flex-1">
@@ -814,7 +814,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                             <span className="font-mono font-semibold text-xs truncate">
                               {p.plugin_name}
                             </span>
-                            <span className="text-[9px] font-mono px-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                            <span className="text-[9px] font-mono px-1 rounded bg-line2 dark:bg-panel2 text-dim dark:text-ink/80">
                               {p.hive_type}
                             </span>
                             {p.mitre_attack && p.mitre_attack !== 'N/A' && (
@@ -823,7 +823,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[10px] text-dim dark:text-dim truncate">
                             {p.description || p.summary_line || p.category}
                           </div>
                         </div>
@@ -840,21 +840,21 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
           {activeDropdown === 'content' && (
             <div className="w-80">
-              <div className="flex items-center justify-between px-2 py-1 border-b border-[#cbd5e1] dark:border-[#334155] mb-2">
-                <span className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="flex items-center justify-between px-2 py-1 border-b border-line mb-2">
+                <span className="text-[11px] font-bold uppercase text-dim">
                   Filter by Content Type
                 </span>
                 <div className="flex items-center gap-2 text-[11px]">
                   <button
                     onClick={handleSelectAllContentTypes}
-                    className="text-[#0284c7] hover:underline font-semibold cursor-pointer"
+                    className="text-accent hover:underline font-semibold cursor-pointer"
                   >
                     Select All
                   </button>
-                  <span className="text-slate-300 dark:text-slate-600">|</span>
+                  <span className="text-slate-300 dark:text-dim/60">|</span>
                   <button
                     onClick={handleClearContentTypes}
-                    className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-semibold cursor-pointer"
+                    className="text-dim hover:text-ink dark:hover:text-ink/80 font-semibold cursor-pointer"
                   >
                     Clear
                   </button>
@@ -870,16 +870,16 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                       className={`flex items-start gap-2.5 px-2 py-1.5 rounded cursor-pointer text-xs transition-colors ${
                         isChecked
                           ? 'bg-sky-50/70 dark:bg-sky-950/30'
-                          : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                          : 'hover:bg-inset dark:hover:bg-panel2'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleContentType(ct.id)}
-                        className="rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] mt-0.5 cursor-pointer"
+                        className="rounded border-line text-accent mt-0.5 cursor-pointer"
                       />
-                      <span className="truncate leading-tight text-[#0f172a] dark:text-[#f8fafc]">
+                      <span className="truncate leading-tight text-ink">
                         {ct.label}
                       </span>
                     </label>
@@ -891,7 +891,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
           {activeDropdown === 'date' && (
             <div className="w-72">
-              <div className="text-[11px] font-bold uppercase text-slate-500 px-2 py-1 border-b border-[#cbd5e1] dark:border-[#334155] mb-1">
+              <div className="text-[11px] font-bold uppercase text-dim px-2 py-1 border-b border-line mb-1">
                 Chronological Scope
               </div>
               <div className="px-2 pb-1.5 text-[10px] font-mono text-slate-400 truncate" title={resolvedMaxTs || 'Wall-clock fallback'}>
@@ -911,21 +911,21 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     onClick={() => setDatePreset(p.id)}
                     className={`w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between cursor-pointer transition-colors ${
                       filterState.dateRange.preset === p.id
-                        ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold'
-                        : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                        ? 'bg-sel text-accent font-bold'
+                        : 'hover:bg-inset dark:hover:bg-panel2'
                     }`}
                   >
                     <span>{p.label}</span>
                     {filterState.dateRange.preset === p.id && (
-                      <Check className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+                      <Check className="w-3.5 h-3.5 text-accent" />
                     )}
                   </button>
                 ))}
               </div>
 
-              <div className="mt-3 pt-2 border-t border-[#cbd5e1] dark:border-[#334155]">
-                <div className="flex items-center gap-1 text-[11px] font-bold uppercase text-slate-500 mb-2 px-1">
-                  <CalendarRange className="w-3 h-3 text-[#0284c7]" />
+              <div className="mt-3 pt-2 border-t border-line">
+                <div className="flex items-center gap-1 text-[11px] font-bold uppercase text-dim mb-2 px-1">
+                  <CalendarRange className="w-3 h-3 text-accent" />
                   <span>Custom Date Range (UTC)</span>
                 </div>
                 <div className="space-y-1.5 px-1">
@@ -935,7 +935,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                       type="datetime-local"
                       value={customStart}
                       onChange={(e) => setCustomStart(e.target.value)}
-                      className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#0284c7]"
+                      className="w-full bg-inset border border-line rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                     />
                   </div>
                   <div>
@@ -944,13 +944,13 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                       type="datetime-local"
                       value={customEnd}
                       onChange={(e) => setCustomEnd(e.target.value)}
-                      className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#0284c7]"
+                      className="w-full bg-inset border border-line rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                     />
                   </div>
                   <button
                     onClick={applyCustomDateRange}
                     disabled={!customStart && !customEnd}
-                    className="w-full mt-2 py-1 bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white rounded font-semibold text-xs transition-colors cursor-pointer"
+                    className="w-full mt-2 py-1 bg-btn hover:bg-btnh disabled:opacity-50 text-white rounded font-semibold text-xs transition-colors cursor-pointer"
                   >
                     Apply Custom Range
                   </button>
@@ -961,8 +961,8 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
           {activeDropdown === 'keywords' && (
             <div className="w-80">
-              <div className="flex items-center justify-between px-2 py-1 mb-2 border-b border-[#cbd5e1] dark:border-[#334155]">
-                <span className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="flex items-center justify-between px-2 py-1 mb-2 border-b border-line">
+                <span className="text-[11px] font-bold uppercase text-dim">
                   Filter by Saved Keywords
                 </span>
                 <button
@@ -971,7 +971,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     setDropdownPos(null);
                     onOpenKeywordManager();
                   }}
-                  className="text-[11px] text-[#0284c7] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] text-accent hover:underline font-bold flex items-center gap-1 cursor-pointer"
                 >
                   <span>Manage...</span>
                   <ExternalLink className="w-2.5 h-2.5" />
@@ -979,12 +979,12 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
               </div>
 
               {isLoadingKeywords ? (
-                <div className="py-4 text-center text-slate-500 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#0284c7]" />
+                <div className="py-4 text-center text-dim flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-accent" />
                   <span>Loading keywords...</span>
                 </div>
               ) : caseKeywords.length === 0 ? (
-                <div className="py-3 px-2 text-center text-slate-500 text-xs">
+                <div className="py-3 px-2 text-center text-dim text-xs">
                   <p>No keywords added yet.</p>
                   <button
                     onClick={() => {
@@ -992,7 +992,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                       setDropdownPos(null);
                       onOpenKeywordManager();
                     }}
-                    className="mt-1 text-[#0284c7] font-semibold text-[11.5px] hover:underline cursor-pointer"
+                    className="mt-1 text-accent font-semibold text-[11.5px] hover:underline cursor-pointer"
                   >
                     + Add or Upload Keywords
                   </button>
@@ -1004,14 +1004,14 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         onClick={handleSelectAllKeywords}
-                        className="text-[#0284c7] hover:underline font-semibold cursor-pointer"
+                        className="text-accent hover:underline font-semibold cursor-pointer"
                       >
                         Select All
                       </button>
-                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <span className="text-slate-300 dark:text-dim/60">|</span>
                       <button
                         onClick={handleClearKeywords}
-                        className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-semibold cursor-pointer"
+                        className="text-dim hover:text-ink dark:hover:text-ink/80 font-semibold cursor-pointer"
                       >
                         Clear
                       </button>
@@ -1026,7 +1026,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                           className={`flex items-center justify-between px-2 py-1.5 rounded cursor-pointer text-xs transition-colors ${
                             isChecked
                               ? 'bg-sky-50/70 dark:bg-sky-950/30 font-semibold'
-                              : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                              : 'hover:bg-inset dark:hover:bg-panel2'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0 pr-2">
@@ -1034,11 +1034,11 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => toggleKeyword(kw.keyword)}
-                              className="rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] cursor-pointer"
+                              className="rounded border-line text-accent cursor-pointer"
                             />
                             <span className="font-mono truncate">{kw.keyword}</span>
                           </div>
-                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#0f172a] text-slate-600 dark:text-slate-400 border border-[#cbd5e1] dark:border-[#334155] shrink-0">
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-inset dark:bg-app text-dim dark:text-dim border border-line shrink-0">
                             {kw.hit_count.toLocaleString()}
                           </span>
                         </label>
@@ -1052,23 +1052,23 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
           {activeDropdown === 'tags' && (
             <div className="w-72">
-              <div className="flex items-center justify-between px-2 py-1 border-b border-[#cbd5e1] dark:border-[#334155] mb-2">
-                <span className="text-[11px] font-bold uppercase text-slate-500">
+              <div className="flex items-center justify-between px-2 py-1 border-b border-line mb-2">
+                <span className="text-[11px] font-bold uppercase text-dim">
                   Filter by Forensic Tags
                 </span>
                 <div className="flex items-center gap-2 text-[11px]">
                   <button
                     onClick={handleSelectAllTags}
-                    className="text-[#0284c7] hover:underline font-semibold cursor-pointer"
+                    className="text-accent hover:underline font-semibold cursor-pointer"
                   >
                     Select All
                   </button>
-                  <span className="text-slate-300 dark:text-slate-600">|</span>
+                  <span className="text-slate-300 dark:text-dim/60">|</span>
                   <button
                     onClick={() =>
                       onFilterChange({ ...filterState, tags: [], bookmarkedOnly: false })
                     }
-                    className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 font-semibold cursor-pointer"
+                    className="text-dim hover:text-ink dark:hover:text-ink/80 font-semibold cursor-pointer"
                   >
                     Clear
                   </button>
@@ -1077,8 +1077,8 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
               <label
                 className={`flex items-center justify-between px-2 py-1.5 mb-1.5 rounded border cursor-pointer text-xs transition-colors ${
                   filterState.bookmarkedOnly
-                    ? 'bg-[#bae6fd]/60 dark:bg-[#0c4a6e]/60 border-[#0284c7] font-bold text-[#0369a1] dark:text-[#38bdf8]'
-                    : 'bg-slate-50 dark:bg-[#0f172a] border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155]'
+                    ? 'bg-sel/60 border-accent font-bold text-accent'
+                    : 'bg-panel2 dark:bg-app border-line hover:bg-inset dark:hover:bg-panel2'
                 }`}
               >
                 <span className="flex items-center gap-2">
@@ -1088,7 +1088,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                     onChange={(e) =>
                       onFilterChange({ ...filterState, bookmarkedOnly: e.target.checked })
                     }
-                    className="rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] cursor-pointer"
+                    className="rounded border-line text-accent cursor-pointer"
                   />
                   <span>Bookmarked Rows Only</span>
                 </span>
@@ -1102,14 +1102,14 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
                       className={`flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-xs transition-colors ${
                         isChecked
                           ? 'bg-sky-50/70 dark:bg-sky-950/30 font-semibold'
-                          : 'hover:bg-slate-100 dark:hover:bg-[#334155]'
+                          : 'hover:bg-inset dark:hover:bg-panel2'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleTag(tag.id)}
-                        className="rounded border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] cursor-pointer"
+                        className="rounded border-line text-accent cursor-pointer"
                       />
                       <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${tag.color}`}>
                         {tag.label}

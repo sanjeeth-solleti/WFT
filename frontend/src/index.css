@@ -6,30 +6,62 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   Root Theme Variables & Base Application Defaults
+   WFT Design Tokens — Classic AXIOM-style forensic workstation
+   Every color in the app derives from these semantic variables. The `.dark`
+   class on <html> flips the palette; components reference tokens via
+   Tailwind (bg-panel, border-line, text-accent, ...) so light and dark
+   always stay in sync.
    ========================================================================== */
 :root {
   color-scheme: light;
-  --wft-bg: #f1f5f9;
-  --wft-panel: #ffffff;
-  --wft-border: #cbd5e1;
-  --wft-text: #0f172a;
-  --wft-muted: #475569;
-  --wft-blue: #0284c7;
-  --wft-blue-hover: #0369a1;
-  --wft-row-selected: #bae6fd;
+
+  /* Surfaces */
+  --c-app: 241 245 249;      /* page background          #f1f5f9 */
+  --c-panel: 255 255 255;    /* chrome / cards           #ffffff */
+  --c-panel2: 248 250 252;   /* raised / hover fill      #f8fafc */
+  --c-inset: 241 245 249;    /* sunken strips            #f1f5f9 */
+
+  /* Lines */
+  --c-line: 203 213 225;     /* primary border           #cbd5e1 */
+  --c-line2: 226 232 240;    /* soft border              #e2e8f0 */
+
+  /* Text */
+  --c-ink: 15 23 42;         /* primary text             #0f172a */
+  --c-dim: 71 85 105;        /* muted text               #475569 */
+
+  /* Accent (WFT blue) */
+  --c-accent: 2 132 199;     /* accent text/icons        #0284c7 */
+  --c-btn: 2 132 199;        /* solid button fill        #0284c7 */
+  --c-btnh: 3 105 161;       /* solid button hover       #0369a1 */
+
+  /* Selection */
+  --c-sel: 186 230 253;      /* selected row fill        #bae6fd */
 }
 
 .dark {
   color-scheme: dark;
-  --wft-bg: #0f172a;
-  --wft-panel: #1e293b;
-  --wft-border: #334155;
-  --wft-text: #f8fafc;
-  --wft-muted: #94a3b8;
-  --wft-blue: #38bdf8;
-  --wft-blue-hover: #0284c7;
-  --wft-row-selected: #0c4a6e;
+
+  /* Surfaces */
+  --c-app: 15 23 42;         /* page background          #0f172a */
+  --c-panel: 30 41 59;       /* chrome / cards           #1e293b */
+  --c-panel2: 51 65 85;      /* raised / hover fill      #334155 */
+  --c-inset: 15 23 42;       /* sunken strips            #0f172a */
+
+  /* Lines */
+  --c-line: 51 65 85;        /* primary border           #334155 */
+  --c-line2: 51 65 85;       /* soft border              #334155 */
+
+  /* Text */
+  --c-ink: 248 250 252;      /* primary text             #f8fafc */
+  --c-dim: 148 163 184;      /* muted text               #94a3b8 */
+
+  /* Accent (WFT blue — brighter on dark) */
+  --c-accent: 56 189 248;    /* accent text/icons        #38bdf8 */
+  --c-btn: 2 132 199;        /* solid button fill        #0284c7 */
+  --c-btnh: 3 105 161;       /* solid button hover       #0369a1 */
+
+  /* Selection */
+  --c-sel: 12 74 110;        /* selected row fill        #0c4a6e */
 }
 
 .dark select option {
@@ -53,8 +85,8 @@ body {
   margin: 0;
   padding: 0;
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  background-color: var(--wft-bg);
-  color: var(--wft-text);
+  background-color: rgb(var(--c-app));
+  color: rgb(var(--c-ink));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -66,11 +98,7 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
-}
-
-.dark ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: rgb(var(--c-app));
 }
 
 ::-webkit-scrollbar-thumb {
@@ -91,27 +119,39 @@ body {
 }
 
 /* ==========================================================================
-   Enterprise WFT AG Grid Theme
-   Light / Default: 40px Row Height, 44px Header Height, #bae6fd row highlight
-   Dark: #0f172a background, #1e293b panels, #334155 borders, #0c4a6e selected
+   AG Grid — single consolidated skin driven by the theme tokens
    ========================================================================== */
-
-.ag-theme-quartz {
-  --ag-background-color: #ffffff;
-  --ag-header-background-color: #f1f5f9;
-  --ag-odd-row-background-color: #ffffff;
-  --ag-row-hover-color: #f8fafc;
-  --ag-selected-row-background-color: #bae6fd;
-  --ag-border-color: #cbd5e1;
-  --ag-header-foreground-color: #0f172a;
-  --ag-foreground-color: #0f172a;
+.ag-theme-quartz,
+.ag-theme-quartz-dark {
+  --ag-background-color: rgb(var(--c-panel));
+  --ag-odd-row-background-color: rgb(var(--c-panel));
+  --ag-header-background-color: rgb(var(--c-inset));
+  --ag-row-hover-color: rgb(var(--c-panel2));
+  --ag-selected-row-background-color: rgb(var(--c-sel));
+  --ag-border-color: rgb(var(--c-line));
+  --ag-header-foreground-color: rgb(var(--c-ink));
+  --ag-foreground-color: rgb(var(--c-ink));
+  --ag-secondary-foreground-color: rgb(var(--c-dim));
+  --ag-icon-font-color: rgb(var(--c-dim));
+  --ag-header-cell-hover-background-color: rgb(var(--c-panel2));
+  --ag-control-panel-background-color: rgb(var(--c-panel));
+  --ag-modal-overlay-background-color: rgb(0 0 0 / 0.45);
+  --ag-input-border-color: rgb(var(--c-line));
+  --ag-input-focus-border-color: rgb(var(--c-accent));
+  --ag-checkbox-checked-color: rgb(var(--c-accent));
+  --ag-checkbox-unchecked-color: rgb(var(--c-dim));
+  --ag-checkbox-background-color: rgb(var(--c-panel));
+  --ag-range-selection-border-color: rgb(var(--c-accent));
+  --ag-row-border-color: rgb(var(--c-line));
+  --ag-borders: solid 1px;
+  --ag-row-border-style: solid;
+  --ag-row-border-width: 1px;
+  --ag-cell-horizontal-border: 1px solid rgb(var(--c-line));
   --ag-font-size: 12.5px;
   --ag-grid-size: 5px;
   --ag-row-height: 38px;
   --ag-header-height: 40px;
   --ag-cell-horizontal-padding: 14px;
-  --ag-checkbox-checked-color: #0284c7;
-  --ag-range-selection-border-color: #0284c7;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
 
@@ -120,17 +160,17 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   font-size: 11px;
-  color: #334155;
+  color: rgb(var(--c-dim));
 }
 
 .ag-theme-quartz .ag-row {
-  border-bottom: 1px solid #cbd5e1;
+  border-bottom: 1px solid rgb(var(--c-line));
 }
 
 .ag-theme-quartz .ag-row-selected {
-  background-color: #bae6fd !important;
-  border-left: 3px solid #0284c7 !important;
-  color: #0f172a !important;
+  background-color: rgb(var(--c-sel)) !important;
+  border-left: 3px solid rgb(var(--c-accent)) !important;
+  color: rgb(var(--c-ink)) !important;
 }
 
 .ag-theme-quartz .ag-cell {
@@ -160,80 +200,57 @@ body {
   min-width: 0 !important;
 }
 
-/* Dark Mode AG Grid Variant */
-.dark .ag-theme-quartz,
-.ag-theme-quartz-dark {
-  --ag-background-color: #1e293b;
-  --ag-header-background-color: #0f172a;
-  --ag-odd-row-background-color: #1e293b;
-  --ag-row-hover-color: #334155;
-  --ag-selected-row-background-color: #0c4a6e;
-  --ag-border-color: #334155;
-  --ag-header-foreground-color: #f8fafc;
-  --ag-foreground-color: #f8fafc;
-  --ag-font-size: 12.5px;
-  --ag-grid-size: 5px;
-  --ag-row-height: 38px;
-  --ag-header-height: 40px;
-  --ag-cell-horizontal-padding: 14px;
-  --ag-checkbox-checked-color: #38bdf8;
-  --ag-range-selection-border-color: #38bdf8;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+/* Force visible vertical & horizontal borders on ALL cells and headers */
+.ag-cell {
+  border-right: 1px solid rgb(var(--c-line)) !important;
+  border-bottom: 1px solid rgb(var(--c-line)) !important;
+  white-space: pre-wrap !important;
+  word-break: break-all !important;
+  overflow-wrap: anywhere !important;
+  text-overflow: clip !important;
+  line-height: 1.45 !important;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+  user-select: text !important;
 }
 
-.dark .ag-theme-quartz .ag-header-cell-label,
-.ag-theme-quartz-dark .ag-header-cell-label {
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 11px;
-  color: #cbd5e1;
+.ag-header-cell {
+  border-right: 1px solid rgb(var(--c-line)) !important;
+  border-bottom: 2px solid rgb(var(--c-line)) !important;
+  font-weight: 700 !important;
 }
 
-.dark .ag-theme-quartz .ag-row,
-.ag-theme-quartz-dark .ag-row {
-  border-bottom: 1px solid #334155;
+/* Standard HTML tables inside EventLogs / Malware / Timeline */
+table th, table td {
+  border: 1px solid rgb(var(--c-line));
+  border-right: 1px solid rgb(var(--c-line));
+  border-bottom: 1px solid rgb(var(--c-line));
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  text-overflow: clip !important;
+  overflow: visible !important;
 }
 
-.dark .ag-theme-quartz .ag-row-selected,
-.ag-theme-quartz-dark .ag-row-selected {
-  background-color: #0c4a6e !important;
-  border-left: 3px solid #38bdf8 !important;
-  color: #f8fafc !important;
+/* === WFT RESIZABLE TABLE ANTI-CRUSH GUARD === */
+table {
+  min-width: 100%;
+  border-collapse: collapse;
 }
-
-.dark .ag-theme-quartz .ag-cell,
-.ag-theme-quartz-dark .ag-cell {
-  line-height: 38px;
-  display: flex;
-  align-items: center;
-  overflow: hidden !important;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dark .ag-theme-quartz .ag-react-container,
-.ag-theme-quartz-dark .ag-react-container {
-  width: 100% !important;
-  max-width: 100% !important;
-  min-width: 0 !important;
-  height: 100%;
-  overflow: hidden !important;
-  display: flex;
-  align-items: center;
-}
-
-.dark .ag-theme-quartz .ag-cell-value,
-.ag-theme-quartz-dark .ag-cell-value {
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
+thead th {
   white-space: nowrap !important;
-  min-width: 0 !important;
+  word-break: keep-all !important;
+  overflow-wrap: normal !important;
+  vertical-align: middle !important;
+  height: auto !important;
+}
+tbody td {
+  vertical-align: top;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
 }
 
 /* ==========================================================================
    Enterprise Status Badges: Dense, Flat, High-Contrast
-   SUCCESS (#166534), ERROR (#991b1b), RUNNING (#1e40af)
    ========================================================================== */
 .badge-status-success {
   background-color: #dcfce7;
@@ -299,135 +316,33 @@ body {
    Enterprise Toolbar Buttons & Inputs
    ========================================================================== */
 .wft-btn-primary {
-  background-color: #0284c7;
+  background-color: rgb(var(--c-btn));
   color: #ffffff;
-  border: 1px solid #0369a1;
+  border: 1px solid rgb(var(--c-btnh));
   font-weight: 600;
   transition: all 0.15s ease-in-out;
 }
 .wft-btn-primary:hover {
-  background-color: #0369a1;
-}
-
-.dark .wft-btn-primary {
-  background-color: #0284c7;
-  border-color: #38bdf8;
-}
-.dark .wft-btn-primary:hover {
-  background-color: #0369a1;
+  background-color: rgb(var(--c-btnh));
 }
 
 .wft-btn-secondary {
-  background-color: #ffffff;
-  color: #0f172a;
-  border: 1px solid #cbd5e1;
+  background-color: rgb(var(--c-panel));
+  color: rgb(var(--c-ink));
+  border: 1px solid rgb(var(--c-line));
   font-weight: 500;
   transition: all 0.15s ease-in-out;
 }
 .wft-btn-secondary:hover {
-  background-color: #f8fafc;
+  background-color: rgb(var(--c-panel2));
   border-color: #94a3b8;
 }
 
-.dark .wft-btn-secondary {
-  background-color: #1e293b;
-  color: #f8fafc;
-  border-color: #334155;
-}
 .dark .wft-btn-secondary:hover {
-  background-color: #334155;
   border-color: #475569;
 }
 
-
-/* === WFT CLASSIC ENTERPRISE GRID & RESIZABLE PANES === */
-.ag-theme-alpine,
-.ag-theme-alpine-dark,
-.ag-theme-quartz,
-.ag-theme-quartz-dark {
-  --ag-cell-horizontal-border: 1px solid #cbd5e1 !important;
-  --ag-row-border-style: solid !important;
-  --ag-row-border-width: 1px !important;
-  --ag-row-border-color: #cbd5e1 !important;
-  --ag-borders: solid 1px !important;
-  --ag-border-color: #cbd5e1 !important;
-  font-family: 'JetBrains Mono', 'Consolas', monospace !important;
-  font-size: 12px !important;
-}
-
-.dark .ag-theme-alpine,
-.dark .ag-theme-alpine-dark,
-.dark .ag-theme-quartz,
-.dark .ag-theme-quartz-dark,
-[data-theme="dark"] .ag-root-wrapper {
-  --ag-background-color: #0f172a !important;
-  --ag-odd-row-background-color: #131c31 !important;
-  --ag-header-background-color: #1e293b !important;
-  --ag-header-cell-hover-background-color: #334155 !important;
-  --ag-foreground-color: #f8fafc !important;
-  --ag-secondary-foreground-color: #94a3b8 !important;
-  --ag-header-foreground-color: #38bdf8 !important;
-  --ag-icon-font-color: #94a3b8 !important;
-  --ag-control-panel-background-color: #1e293b !important;
-  --ag-modal-overlay-background-color: rgba(15, 23, 42, 0.72) !important;
-  --ag-input-border-color: #334155 !important;
-  --ag-input-focus-border-color: #38bdf8 !important;
-  --ag-checkbox-unchecked-color: #64748b !important;
-  --ag-checkbox-background-color: #0f172a !important;
-  --ag-cell-horizontal-border: 1px solid #334155 !important;
-  --ag-row-border-color: #334155 !important;
-  --ag-border-color: #334155 !important;
-  --ag-row-hover-color: rgba(56, 189, 248, 0.12) !important;
-  --ag-selected-row-background-color: rgba(2, 132, 199, 0.28) !important;
-}
-
-.light .ag-root-wrapper,
-:root:not(.dark) .ag-root-wrapper {
-  --ag-background-color: #ffffff !important;
-  --ag-odd-row-background-color: #f8fafc !important;
-  --ag-header-background-color: #f1f5f9 !important;
-  --ag-foreground-color: #0f172a !important;
-  --ag-header-foreground-color: #0369a1 !important;
-  --ag-cell-horizontal-border: 1px solid #cbd5e1 !important;
-  --ag-row-border-color: #cbd5e1 !important;
-  --ag-border-color: #cbd5e1 !important;
-  --ag-row-hover-color: #e0f2fe !important;
-  --ag-selected-row-background-color: #bae6fd !important;
-}
-
-/* Force visible vertical & horizontal borders on ALL cells and headers */
-.ag-cell {
-  border-right: 1px solid var(--ag-row-border-color, #334155) !important;
-  border-bottom: 1px solid var(--ag-row-border-color, #334155) !important;
-  white-space: pre-wrap !important;
-  word-break: break-all !important;
-  overflow-wrap: anywhere !important;
-  text-overflow: clip !important;
-  line-height: 1.45 !important;
-  padding-top: 6px !important;
-  padding-bottom: 6px !important;
-  user-select: text !important;
-}
-
-.ag-header-cell {
-  border-right: 1px solid var(--ag-row-border-color, #334155) !important;
-  border-bottom: 2px solid var(--ag-row-border-color, #334155) !important;
-  font-weight: 700 !important;
-}
-
-/* Standard HTML tables inside EventLogs / Malware / Timeline */
-table th, table td {
-  border: 1px solid #334155;
-  white-space: pre-wrap !important;
-  word-break: break-word !important;
-  text-overflow: clip !important;
-  overflow: visible !important;
-}
-:root:not(.dark) table th, :root:not(.dark) table td {
-  border-color: #cbd5e1;
-}
-
-/* Resizable Pane Drag Handle */
+/* === WFT RESIZABLE PANES === */
 .wft-splitter-v {
   width: 5px;
   cursor: col-resize;
@@ -437,45 +352,7 @@ table th, table td {
   flex-shrink: 0;
 }
 .wft-splitter-v:hover, .wft-splitter-v:active {
-  background: #0284c7 !important;
-}
-
-
-/* Classic Forensic Grid Borders & Cell Separation */
-.ag-theme-quartz .ag-cell, .ag-theme-alpine .ag-cell {
-  border-right: 1px solid #cbd5e1 !important;
-  border-bottom: 1px solid #cbd5e1 !important;
-}
-.dark .ag-theme-quartz .ag-cell, .dark .ag-theme-alpine .ag-cell {
-  border-right: 1px solid #334155 !important;
-  border-bottom: 1px solid #334155 !important;
-}
-table th, table td {
-  border-right: 1px solid #cbd5e1;
-  border-bottom: 1px solid #cbd5e1;
-}
-.dark table th, .dark table td {
-  border-right: 1px solid #334155;
-  border-bottom: 1px solid #334155;
-}
-
-
-/* === WFT RESIZABLE TABLE ANTI-CRUSH GUARD === */
-table {
-  min-width: 100%;
-  border-collapse: collapse;
-}
-thead th {
-  white-space: nowrap !important;
-  word-break: keep-all !important;
-  overflow-wrap: normal !important;
-  vertical-align: middle !important;
-  height: auto !important;
-}
-tbody td {
-  vertical-align: top;
-  word-break: normal !important;
-  overflow-wrap: break-word !important;
+  background: rgb(var(--c-accent)) !important;
 }
 
 /* === WFT THUMBNAIL GRID COMPACT CARD FIX === */
@@ -508,10 +385,7 @@ tbody td {
   align-items: center !important;
   justify-content: center !important;
   overflow: hidden !important;
-  background: #f1f5f9;
-}
-.dark .wft-thumb-media {
-  background: rgba(15, 23, 42, 0.65);
+  background: rgb(var(--c-inset));
 }
 .wft-thumb-media img {
   width: 100% !important;

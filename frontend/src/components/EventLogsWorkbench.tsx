@@ -426,32 +426,32 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
   return (
     <div
       ref={containerRef}
-      className="flex h-full w-full overflow-hidden bg-white dark:bg-[#1e293b] font-sans"
+      className="flex h-full w-full overflow-hidden bg-panel font-sans"
     >
       {/* ------------------------------------------------------------- */}
       {/* LEFT SIDEBAR: Forensic Profiles & Individual EVTX Files        */}
       {/* ------------------------------------------------------------- */}
       <aside
         style={{ width: `${leftWidth}px` }}
-        className="bg-white dark:bg-[#1e293b] flex flex-col h-full select-none shrink-0 overflow-hidden"
+        className="bg-panel flex flex-col h-full select-none shrink-0 overflow-hidden"
       >
         {/* Sidebar Header */}
-        <div className="p-3.5 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a] shrink-0">
+        <div className="p-3.5 border-b border-line bg-inset shrink-0">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc]">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ink">
               <Activity className="w-4 h-4 text-amber-500" />
               <span>EVENT LOG DFIR PROFILES</span>
             </div>
             <button
               onClick={fetchProfiles}
               disabled={isLoadingProfiles}
-              className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              className="p-1 rounded text-slate-400 hover:text-dim dark:hover:text-ink transition-colors cursor-pointer"
               title="Refresh EVTX profiles and file counts"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingProfiles ? 'animate-spin text-[#0284c7]' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingProfiles ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11px] text-dim dark:text-dim mt-1">
             Total Event Logs:{' '}
             <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
               {profilesData?.total_evtx_count.toLocaleString() ?? '...'}
@@ -460,7 +460,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
         </div>
 
         {/* Sidebar Scrollable Content */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[#cbd5e1] dark:divide-[#334155]">
+        <div className="flex-1 overflow-y-auto divide-y divide-line dark:divide-line">
           {/* SECTION 1: FORENSIC EVENT PROFILES */}
           <div className="p-2 space-y-1">
             <div className="px-2 py-1 flex items-center justify-between">
@@ -470,7 +470,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCreateModalOpen(true)}
-                className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0284c7] hover:bg-[#0369a1] text-white flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                className="px-2 py-0.5 rounded text-[10px] font-bold bg-btn hover:bg-btnh text-white flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
                 title="Define new forensic hunting profile in rules/event_profiles.json"
               >
                 <Plus className="w-3 h-3" />
@@ -487,15 +487,15 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   onClick={() => handleSelectProfile(p.id)}
                   className={`w-full text-left px-2.5 py-2 rounded text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer group ${
                     isSelected
-                      ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold border border-[#0284c7] shadow-2xs'
-                      : 'hover:bg-slate-100 dark:hover:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc]'
+                      ? 'bg-sel text-accent font-bold border border-accent shadow-2xs'
+                      : 'hover:bg-inset text-ink'
                   }`}
                 >
                   <div className="truncate flex-1 min-w-0">
                     <div className="truncate font-semibold flex items-center gap-1.5">
                       <span className="truncate">{p.name}</span>
                       {isCustom && (
-                        <span className="text-[9px] px-1 py-0.2 rounded bg-sky-100 dark:bg-sky-950/60 text-[#0284c7] dark:text-[#38bdf8] font-mono font-bold shrink-0">
+                        <span className="text-[9px] px-1 py-0.2 rounded bg-sky-100 dark:bg-sky-950/60 text-accent font-mono font-bold shrink-0">
                           CUSTOM
                         </span>
                       )}
@@ -509,7 +509,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                       className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
                         p.hit_count > 0
                           ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                          : 'bg-inset dark:bg-panel text-slate-400'
                       }`}
                     >
                       {p.hit_count.toLocaleString()}
@@ -551,7 +551,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={fileSearch}
                   onChange={(e) => setFileSearch(e.target.value)}
                   placeholder="Filter log files..."
-                  className="w-full text-xs pl-7 pr-2 py-1 rounded bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full text-xs pl-7 pr-2 py-1 rounded bg-inset border border-line focus:outline-none focus:border-accent text-ink"
                 />
               </div>
             </div>
@@ -561,8 +561,8 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
               onClick={() => handleSelectFile(null)}
               className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition-colors flex items-center justify-between cursor-pointer ${
                 selectedFileName === null && selectedProfileId === null
-                  ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold border border-[#0284c7]'
-                  : 'hover:bg-slate-100 dark:hover:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc]'
+                  ? 'bg-sel text-accent font-bold border border-accent'
+                  : 'hover:bg-inset text-ink'
               }`}
             >
               <span className="font-semibold">All Event Logs (Combined)</span>
@@ -581,8 +581,8 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                     onClick={() => handleSelectFile(file.file_name)}
                     className={`w-full text-left px-2 py-1 rounded text-xs transition-colors flex items-center justify-between gap-1.5 cursor-pointer ${
                       isSelected
-                        ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0369a1] dark:text-[#38bdf8] font-bold border border-[#0284c7]'
-                        : 'hover:bg-slate-100 dark:hover:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc]'
+                        ? 'bg-sel text-accent font-bold border border-accent'
+                        : 'hover:bg-inset text-ink'
                     }`}
                     title={file.source_file}
                   >
@@ -598,7 +598,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
         </div>
 
         {/* SECTION: ACTIVE PROFILE FILE */}
-        <div className="p-3 border-t border-[#cbd5e1] dark:border-[#334155] space-y-1.5 shrink-0 bg-[#f8fafc] dark:bg-[#0f172a]">
+        <div className="p-3 border-t border-line space-y-1.5 shrink-0 bg-inset">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
               ACTIVE PROFILE FILE
@@ -610,14 +610,14 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
           <button
             type="button"
             onClick={handleOpenRawEditor}
-            className="w-full flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 font-mono px-2.5 py-1.5 rounded bg-white dark:bg-[#1e293b] hover:bg-slate-100 dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] transition-colors cursor-pointer group"
+            className="w-full flex items-center justify-between text-xs text-ink dark:text-ink font-mono px-2.5 py-1.5 rounded bg-panel hover:bg-inset dark:hover:bg-panel2 border border-line transition-colors cursor-pointer group"
             title="Click to view & edit raw rules/event_profiles.json"
           >
             <div className="flex items-center gap-2 truncate">
-              <FileCode className="w-3.5 h-3.5 text-amber-500 shrink-0 group-hover:text-[#0284c7]" />
+              <FileCode className="w-3.5 h-3.5 text-amber-500 shrink-0 group-hover:text-accent" />
               <span className="truncate font-semibold">{rawFileName}</span>
             </div>
-            <span className="text-[10px] text-slate-400 group-hover:text-[#0284c7]">Edit JSON</span>
+            <span className="text-[10px] text-slate-400 group-hover:text-accent">Edit JSON</span>
           </button>
         </div>
       </aside>
@@ -636,7 +636,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
       {/* ------------------------------------------------------------- */}
       <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Top Filter & Search Toolbar */}
-        <div className="h-12 px-4 bg-[#f8fafc] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between gap-3 shrink-0">
+        <div className="h-12 px-4 bg-inset border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 flex-1 max-w-md">
             <div className="relative w-full">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400 pointer-events-none" />
@@ -648,7 +648,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   if (e.key === 'Enter') setDebouncedSearch(searchInput);
                 }}
                 placeholder="Search across Payload, Provider, Message, Computer, User..."
-                className="w-full text-xs pl-8 pr-3 py-1.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                className="w-full text-xs pl-8 pr-3 py-1.5 rounded bg-panel border border-line focus:outline-none focus:border-accent text-ink"
               />
             </div>
           </div>
@@ -658,7 +658,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
             <select
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value)}
-              className="text-xs px-2 py-1 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] focus:outline-none"
+              className="text-xs px-2 py-1 rounded bg-panel border border-line text-ink focus:outline-none"
             >
               <option value="">All Levels</option>
               <option value="Critical">Critical</option>
@@ -669,7 +669,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
 
             {/* Continuous View Badge & Refresh (NO page buttons!) */}
             {rowsData && rowsData.filtered_count > 0 && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-inset dark:bg-panel text-[11px] font-mono text-dim dark:text-ink/80 border border-line2 dark:border-line">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span>All {rowsData.filtered_count.toLocaleString()} hits in single view</span>
               </span>
@@ -678,10 +678,10 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
             <button
               onClick={() => fetchRows(true)}
               disabled={isLoadingRows}
-              className="p-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+              className="p-1.5 rounded border border-line bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-dim dark:text-ink/80 transition-colors cursor-pointer"
               title="Refresh EVTX data"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRows ? 'animate-spin text-[#0284c7]' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRows ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
         </div>
@@ -706,7 +706,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
           >
             {isLoadingRows ? (
               <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-2">
-                <RefreshCw className="w-6 h-6 animate-spin text-[#0284c7]" />
+                <RefreshCw className="w-6 h-6 animate-spin text-accent" />
                 <span className="text-xs font-mono">Querying event records from DuckDB...</span>
               </div>
             ) : rows.length === 0 ? (
@@ -716,7 +716,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
             ) : (
               <>
                 <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] z-10 text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider select-none">
+                <thead className="sticky top-0 bg-app border-b border-line z-10 text-[11px] font-bold text-dim dark:text-ink/80 uppercase tracking-wider select-none">
                   <tr>
                     <th className="px-3 py-2 w-16">EID</th>
                     <th className="px-3 py-2 w-40">Time (UTC)</th>
@@ -727,7 +727,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                     <th className="px-3 py-2 min-w-[200px]">Description / Payload</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e2e8f0] dark:divide-[#334155] font-mono">
+                <tbody className="divide-y divide-line font-mono">
                   {rows.map((row) => {
                     const isSelected = selectedRow?._row_id === row._row_id;
                     const level = String(row.Level || '');
@@ -748,14 +748,14 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                         }}
                         className={`cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-[#bae6fd] dark:bg-[#0c4a6e] text-[#0f172a] dark:text-[#f8fafc]'
-                            : 'hover:bg-slate-50 dark:hover:bg-[#1e293b]/60 text-[#0f172a] dark:text-[#f8fafc]'
+                            ? 'bg-sel text-ink'
+                            : 'hover:bg-panel2 dark:hover:bg-panel/60 text-ink'
                         }`}
                       >
-                        <td className="px-3 py-1.5 font-bold text-[#0284c7] dark:text-[#38bdf8]">
+                        <td className="px-3 py-1.5 font-bold text-accent">
                           {row.EventId}
                         </td>
-                        <td className="px-3 py-1.5 text-slate-500 whitespace-nowrap text-[11px]">
+                        <td className="px-3 py-1.5 text-dim whitespace-nowrap text-[11px]">
                           {String(row.TimeCreated || '')}
                         </td>
                         <td className="px-3 py-1.5">
@@ -763,7 +763,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
                               isError
                                 ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                : 'bg-inset dark:bg-panel text-dim dark:text-ink/80'
                             }`}
                           >
                             {level || 'Info'}
@@ -788,7 +788,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
               </table>
 
               {isLoadingMore && (
-                <div className="py-4 text-center text-xs font-mono text-[#0284c7] flex items-center justify-center gap-2">
+                <div className="py-4 text-center text-xs font-mono text-accent flex items-center justify-center gap-2">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   <span>Loading more events in same page...</span>
                 </div>
@@ -809,12 +809,12 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
           {/* Right Pane: Event Details & Raw XML / Payload View */}
           <div
             style={{ width: `${rightWidth}px` }}
-            className="bg-[#f8fafc] dark:bg-[#0f172a] flex flex-col h-full overflow-hidden shrink-0 border-l border-[#cbd5e1] dark:border-[#334155]"
+            className="bg-inset flex flex-col h-full overflow-hidden shrink-0 border-l border-line"
           >
-            <div className="p-3 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+            <div className="p-3 bg-panel border-b border-line flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <FileCode className="w-4 h-4 text-amber-500" />
-                <span className="font-bold text-xs uppercase tracking-wide text-[#0f172a] dark:text-[#f8fafc]">
+                <span className="font-bold text-xs uppercase tracking-wide text-ink">
                   Event Details & Payload
                 </span>
               </div>
@@ -826,7 +826,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                       'full_event'
                     )
                   }
-                  className="p-1 rounded text-slate-500 hover:text-[#0284c7] transition-colors cursor-pointer"
+                  className="p-1 rounded text-dim hover:text-accent transition-colors cursor-pointer"
                   title="Copy full JSON event"
                 >
                   {copiedKey === 'full_event' ? (
@@ -841,9 +841,9 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
             {selectedRow ? (
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 {/* Event Summary Card */}
-                <div className="p-3 bg-white dark:bg-[#1e293b] rounded border border-[#cbd5e1] dark:border-[#334155] space-y-2">
+                <div className="p-3 bg-panel rounded border border-line space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-sm text-[#0284c7] dark:text-[#38bdf8] font-mono">
+                    <span className="font-extrabold text-sm text-accent font-mono">
                       Event ID {selectedRow.EventId}
                     </span>
                     <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold border border-amber-200 dark:border-amber-800">
@@ -870,7 +870,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                         <button
                           type="button"
                           onClick={() => onInspectEntity(String(selectedRow.Computer))}
-                          className="font-mono text-[#0284c7] dark:text-[#38bdf8] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          className="font-mono text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
                         >
                           <span>{selectedRow.Computer}</span>
                           <Network className="w-3 h-3" />
@@ -901,18 +901,18 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
 
                 {/* Description / Message */}
                 {selectedRow.MapDescription && (
-                  <div className="p-3 bg-white dark:bg-[#1e293b] rounded border border-[#cbd5e1] dark:border-[#334155] space-y-1">
+                  <div className="p-3 bg-panel rounded border border-line space-y-1">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Event Description / Template
                     </span>
-                    <p className="text-xs text-[#0f172a] dark:text-[#f8fafc] leading-relaxed">
+                    <p className="text-xs text-ink leading-relaxed">
                       {selectedRow.MapDescription}
                     </p>
                   </div>
                 )}
 
                 {/* Payload Data Fields */}
-                <div className="p-3 bg-white dark:bg-[#1e293b] rounded border border-[#cbd5e1] dark:border-[#334155] space-y-2">
+                <div className="p-3 bg-panel rounded border border-line space-y-2">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     Extracted Payload Fields
                   </span>
@@ -921,7 +921,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                       const val = selectedRow[key];
                       if (!val) return null;
                       return (
-                        <div key={key} className="p-1.5 rounded bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155]">
+                        <div key={key} className="p-1.5 rounded bg-inset border border-line">
                           <span className="text-[10px] font-bold text-slate-400 block">{key}</span>
                           <span className="text-[11px] break-words select-all">{String(val)}</span>
                         </div>
@@ -932,11 +932,11 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
 
                 {/* Raw XML / Payload Content */}
                 {selectedRow.Payload && (
-                  <div className="p-3 bg-white dark:bg-[#1e293b] rounded border border-[#cbd5e1] dark:border-[#334155] space-y-1">
+                  <div className="p-3 bg-panel rounded border border-line space-y-1">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       Raw XML / Event Payload
                     </span>
-                    <pre className="p-2 bg-[#f8fafc] dark:bg-[#0f172a] rounded text-[10px] font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border border-[#cbd5e1] dark:border-[#334155]">
+                    <pre className="p-2 bg-inset rounded text-[10px] font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto border border-line">
                       {selectedRow.Payload}
                     </pre>
                   </div>
@@ -956,25 +956,25 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
       {/* ------------------------------------------------------------- */}
       {isRawModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 select-none">
-          <div className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-lg shadow-2xl w-full max-w-4xl flex flex-col max-h-[90vh] overflow-hidden font-sans">
-            <div className="px-5 py-3.5 bg-[#f8fafc] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+          <div className="bg-panel border border-line rounded-lg shadow-2xl w-full max-w-4xl flex flex-col max-h-[90vh] overflow-hidden font-sans">
+            <div className="px-5 py-3.5 bg-inset border-b border-line flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="p-1.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
                   <FileJson className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-2">
+                  <h2 className="font-bold text-sm text-ink flex items-center gap-2">
                     <span>Forensic Event Profiles Editor</span>
                     <span className="text-xs font-mono text-slate-400 font-normal">({rawFilePath})</span>
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-dim dark:text-dim">
                     Directly edit or extend the active JSON profiles configuration loaded by the DFIR engine
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsRawModalOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="p-1 rounded text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1002,13 +1002,13 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                     setRawEditorContent(e.target.value);
                     setRawSaveError(null);
                   }}
-                  className="w-full flex-1 p-3 font-mono text-xs bg-slate-900 text-emerald-400 rounded border border-slate-700 focus:outline-none focus:border-[#0284c7] resize-none"
+                  className="w-full flex-1 p-3 font-mono text-xs bg-slate-900 text-emerald-400 rounded border border-slate-700 focus:outline-none focus:border-accent resize-none"
                   spellCheck={false}
                 />
               </div>
             </div>
 
-            <div className="px-5 py-3 bg-[#f8fafc] dark:bg-[#0f172a] border-t border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+            <div className="px-5 py-3 bg-inset border-t border-line flex items-center justify-between shrink-0">
               <span className="text-xs text-slate-400 font-mono">
                 UTF-8 Validated JSON format
               </span>
@@ -1016,7 +1016,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsRawModalOpen(false)}
-                  className="px-4 py-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                  className="px-4 py-1.5 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink dark:text-ink/80 cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1024,7 +1024,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   type="button"
                   onClick={handleSaveRaw}
                   disabled={isSavingRaw}
-                  className="px-4 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold border border-[#0369a1] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-btn hover:bg-btnh text-white text-xs font-semibold border border-btnh flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{isSavingRaw ? 'Saving...' : 'Save Profiles File'}</span>
@@ -1040,24 +1040,24 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
       {/* ------------------------------------------------------------- */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 select-none">
-          <div className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-lg shadow-2xl w-full max-w-lg flex flex-col max-h-[90vh] overflow-hidden font-sans">
-            <div className="px-5 py-3.5 bg-[#f8fafc] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+          <div className="bg-panel border border-line rounded-lg shadow-2xl w-full max-w-lg flex flex-col max-h-[90vh] overflow-hidden font-sans">
+            <div className="px-5 py-3.5 bg-inset border-b border-line flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="p-1.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#0284c7] dark:text-[#38bdf8] border border-blue-200 dark:border-blue-800">
+                <div className="p-1.5 rounded bg-blue-100 dark:bg-blue-950/60 text-accent border border-blue-200 dark:border-blue-800">
                   <Plus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc]">
+                  <h2 className="font-bold text-sm text-ink">
                     Create Custom Forensic Profile
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-dim dark:text-dim">
                     Defines hunting criteria saved directly into rules/event_profiles.json
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsCreateModalOpen(false)}
-                className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                className="p-1 rounded text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1072,7 +1072,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] mb-1">
+                <label className="block text-xs font-semibold text-ink mb-1">
                   Profile Name <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -1081,12 +1081,12 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={createName}
                   onChange={(e) => setCreateName(e.target.value)}
                   placeholder="e.g., Suspicious PowerShell & Scripting"
-                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] mb-1">
+                <label className="block text-xs font-semibold text-ink mb-1">
                   Description
                 </label>
                 <input
@@ -1094,12 +1094,12 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={createDescription}
                   onChange={(e) => setCreateDescription(e.target.value)}
                   placeholder="e.g., Detects scriptblock execution and encoded command line arguments"
-                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] mb-1">
+                <label className="block text-xs font-semibold text-ink mb-1">
                   Event IDs (comma-separated)
                 </label>
                 <input
@@ -1107,7 +1107,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={createEventIds}
                   onChange={(e) => setCreateEventIds(e.target.value)}
                   placeholder="e.g., 4103, 4104, 4688"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                 />
                 <p className="text-[10px] text-slate-400 mt-0.5">
                   Enter one or more numeric Event IDs separated by commas.
@@ -1115,7 +1115,7 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] mb-1">
+                <label className="block text-xs font-semibold text-ink mb-1">
                   Channels (optional, comma-separated)
                 </label>
                 <input
@@ -1123,12 +1123,12 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={createChannels}
                   onChange={(e) => setCreateChannels(e.target.value)}
                   placeholder="e.g., Microsoft-Windows-PowerShell/Operational, Security"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] mb-1">
+                <label className="block text-xs font-semibold text-ink mb-1">
                   Keywords (optional, comma-separated)
                 </label>
                 <input
@@ -1136,22 +1136,22 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                   value={createKeywords}
                   onChange={(e) => setCreateKeywords(e.target.value)}
                   placeholder="e.g., -EncodedCommand, -enc, DownloadString, IEX"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#cbd5e1] dark:border-[#334155]">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-line">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                  className="px-4 py-1.5 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink dark:text-ink/80 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isCreatingProfile}
-                  className="px-4 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold border border-[#0369a1] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-btn hover:bg-btnh text-white text-xs font-semibold border border-btnh flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{isCreatingProfile ? 'Saving...' : 'Create Profile'}</span>

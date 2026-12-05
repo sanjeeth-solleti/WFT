@@ -378,31 +378,31 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
       style={{ width: width !== undefined ? `${width}px` : undefined }}
       className={`${
         width !== undefined ? '' : 'w-96'
-      } bg-white dark:bg-[#1e293b] border-l border-[#cbd5e1] dark:border-[#334155] flex flex-col h-full select-none shrink-0 font-sans shadow-xs overflow-hidden`}
+      } bg-panel border-l border-line flex flex-col h-full select-none shrink-0 font-sans shadow-xs overflow-hidden`}
     >
       {/* =========================================================================
           TOP HALF: PREVIEW CARD (Image Preview, OCR Text, Formatted Hex/ASCII Dump)
           ========================================================================= */}
       <div
         style={{ height: `${previewPercent}%` }}
-        className="flex flex-col border-b border-[#cbd5e1] dark:border-[#334155] overflow-hidden bg-white dark:bg-[#1e293b] shrink-0"
+        className="flex flex-col border-b border-line overflow-hidden bg-panel shrink-0"
       >
         {/* Preview Header & Tabs */}
-        <div className="h-10 px-3 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+        <div className="h-10 px-3 bg-app border-b border-line flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Eye className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
-            <span className="font-bold text-xs uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc]">
+            <Eye className="w-3.5 h-3.5 text-accent" />
+            <span className="font-bold text-xs uppercase tracking-wider text-ink">
               PREVIEW
             </span>
           </div>
 
-          <div className="flex items-center gap-1 bg-white dark:bg-[#1e293b] p-0.5 rounded border border-[#cbd5e1] dark:border-[#334155]">
+          <div className="flex items-center gap-1 bg-panel p-0.5 rounded border border-line">
             <button
               onClick={() => setPreviewTab('hex')}
               className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 previewTab === 'hex'
-                  ? 'bg-[#0284c7] text-white border border-[#0369a1]'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                  ? 'bg-btn text-white border border-btnh'
+                  : 'text-dim dark:text-dim hover:text-ink'
               }`}
             >
               Hex / Binary
@@ -411,8 +411,8 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               onClick={() => setPreviewTab('media')}
               className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 previewTab === 'media'
-                  ? 'bg-[#0284c7] text-white border border-[#0369a1]'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                  ? 'bg-btn text-white border border-btnh'
+                  : 'text-dim dark:text-dim hover:text-ink'
               }`}
               title="Preview Documents, PDFs, Images, and Media files"
             >
@@ -422,8 +422,8 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               onClick={() => setPreviewTab('ocr')}
               className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 previewTab === 'ocr'
-                  ? 'bg-[#0284c7] text-white border border-[#0369a1]'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
+                  ? 'bg-btn text-white border border-btnh'
+                  : 'text-dim dark:text-dim hover:text-ink'
               }`}
             >
               OCR / Text
@@ -432,25 +432,25 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
         </div>
 
         {/* Preview Content Area */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 text-xs bg-slate-50/40 dark:bg-[#0f172a]/40">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 text-xs bg-panel2/40 dark:bg-app/40">
           {previewTab === 'hex' ? (
             // Formatted 16-Byte Hex / ASCII Viewer with Monospace Alignment
             <div className="h-full min-h-0 flex flex-col font-mono text-[11px]">
               {isLoadingHex && !hexData ? (
                 <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-2">
-                  <Loader2 className="w-5 h-5 animate-spin text-[#0284c7]" />
+                  <Loader2 className="w-5 h-5 animate-spin text-accent" />
                   <span>Reading binary bytes...</span>
                 </div>
               ) : hexError ? (
                 <div className="p-4 text-center text-slate-400 italic">
-                  <Binary className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-                  <p className="font-semibold text-slate-600 dark:text-slate-400">Hex Dump Unavailable</p>
+                  <Binary className="w-8 h-8 text-slate-300 dark:text-ink mx-auto mb-2" />
+                  <p className="font-semibold text-dim dark:text-dim">Hex Dump Unavailable</p>
                   <p className="text-[10px] text-slate-400 mt-1">{hexError}</p>
                 </div>
               ) : hexData !== null ? (
                 <div className="flex-1 min-h-0 flex flex-col">
                   {/* Hex Navigation Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-1 pb-1.5 mb-1.5 border-b border-[#cbd5e1] dark:border-[#334155] text-[10px] text-slate-500 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-1 pb-1.5 mb-1.5 border-b border-line text-[10px] text-dim shrink-0">
                     <span className="truncate max-w-[140px]" title={hexData.file_path}>
                       {hexData.file_name} ({hexData.file_size.toLocaleString()} B)
                     </span>
@@ -459,20 +459,20 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                         type="button"
                         onClick={() => setHexOffset((o) => Math.max(0, o - 4096))}
                         disabled={hexOffset === 0}
-                        className="px-1.5 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] disabled:opacity-30 cursor-pointer flex items-center gap-0.5"
+                        className="px-1.5 py-0.5 rounded border border-line bg-panel hover:bg-panel2 disabled:opacity-30 cursor-pointer flex items-center gap-0.5"
                         title="Previous 4KB"
                       >
                         <ArrowLeft className="w-3 h-3" />
                         <span>Prev 4KB</span>
                       </button>
-                      <span className="font-mono px-1 text-[#0f172a] dark:text-[#f8fafc] font-bold">
+                      <span className="font-mono px-1 text-ink font-bold">
                         0x{hexOffset.toString(16).padStart(8, '0').toUpperCase()}
                       </span>
                       <button
                         type="button"
                         onClick={() => setHexOffset((o) => o + 4096)}
                         disabled={hexOffset + 4096 >= hexData.file_size}
-                        className="px-1.5 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] disabled:opacity-30 cursor-pointer flex items-center gap-0.5"
+                        className="px-1.5 py-0.5 rounded border border-line bg-panel hover:bg-panel2 disabled:opacity-30 cursor-pointer flex items-center gap-0.5"
                         title="Next 4KB"
                       >
                         <span>Next 4KB</span>
@@ -485,11 +485,11 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                           onChange={(e) => setHexJumpInput(e.target.value)}
                           placeholder="0x0040"
                           aria-label="Jump to hex offset"
-                          className="w-16 px-1.5 py-0.5 text-[10px] font-mono rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] text-[#0f172a] dark:text-[#f8fafc] focus:outline-none focus:border-[#0284c7]"
+                          className="w-16 px-1.5 py-0.5 text-[10px] font-mono rounded border border-line bg-panel text-ink focus:outline-none focus:border-accent"
                         />
                         <button
                           type="submit"
-                          className="px-1.5 py-0.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold text-[10px] cursor-pointer"
+                          className="px-1.5 py-0.5 rounded bg-btn hover:bg-btnh text-white font-semibold text-[10px] cursor-pointer"
                         >
                           Go
                         </button>
@@ -507,15 +507,15 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                       hexData.lines.map((line) => (
                         <div
                           key={line.offset}
-                          className="flex items-center hover:bg-[#bae6fd]/30 dark:hover:bg-[#0c4a6e]/30 rounded px-1"
+                          className="flex items-center hover:bg-sel/30 dark:hover:bg-sel/30 rounded px-1"
                         >
-                          <span className="text-slate-500 dark:text-slate-400 font-bold w-16 shrink-0 select-none">
+                          <span className="text-dim dark:text-dim font-bold w-16 shrink-0 select-none">
                             {line.offset_hex}
                           </span>
-                          <span className="text-[#0f172a] dark:text-[#f8fafc] flex-1 px-2 whitespace-nowrap overflow-hidden">
+                          <span className="text-ink flex-1 px-2 whitespace-nowrap overflow-hidden">
                             {line.hex_bytes}
                           </span>
-                          <span className="text-[#0284c7] dark:text-[#38bdf8] w-24 shrink-0 truncate pl-1 border-l border-[#cbd5e1] dark:border-[#334155]">
+                          <span className="text-accent w-24 shrink-0 truncate pl-1 border-l border-line">
                             {line.ascii_repr}
                           </span>
                         </div>
@@ -525,8 +525,8 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                 </div>
               ) : (
                 <div className="p-4 text-center text-slate-400 italic">
-                  <Binary className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-                  <p className="font-semibold text-slate-600 dark:text-slate-400">No Raw File Linked</p>
+                  <Binary className="w-8 h-8 text-slate-300 dark:text-ink mx-auto mb-2" />
+                  <p className="font-semibold text-dim dark:text-dim">No Raw File Linked</p>
                   <p className="text-[10px] text-slate-400 mt-1">
                     Select an evidence row that references a staged disk file or executable to render its 16-byte Hex representation.
                   </p>
@@ -538,16 +538,16 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
             <div className="h-full flex flex-col overflow-hidden">
               {isLoadingContent ? (
                 <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-2">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#0284c7] dark:text-[#38bdf8]" />
+                  <Loader2 className="w-6 h-6 animate-spin text-accent" />
                   <span className="text-xs font-mono">Loading document preview...</span>
                 </div>
               ) : fileContent ? (
                 <div className="h-full flex flex-col overflow-hidden">
                   {/* Top Document / Media Meta Header */}
-                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#cbd5e1] dark:border-[#334155] text-[10px] text-slate-500 shrink-0">
+                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-line text-[10px] text-dim shrink-0">
                     <div className="flex items-center gap-1.5 truncate max-w-[190px]" title={fileContent.file_path}>
-                      <FileText className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
-                      <span className="font-bold truncate text-[#0f172a] dark:text-[#f8fafc]">
+                      <FileText className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <span className="font-bold truncate text-ink">
                         {fileContent.file_name}
                       </span>
                       <span className="text-slate-400 shrink-0">
@@ -559,10 +559,10 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                       {fileContent.is_text && fileContent.text_content && (
                         <button
                           onClick={() => handleCopy('doc_text', fileContent.text_content)}
-                          className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+                          className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-line bg-panel hover:bg-panel2 text-ink dark:text-ink/80 font-semibold cursor-pointer"
                           title="Copy document text"
                         >
-                          {copiedKey === 'doc_text' ? <Check className="w-3 h-3 text-[#166534] dark:text-emerald-400" /> : <Copy className="w-3 h-3 text-slate-500" />}
+                          {copiedKey === 'doc_text' ? <Check className="w-3 h-3 text-[#166534] dark:text-emerald-400" /> : <Copy className="w-3 h-3 text-dim" />}
                           <span>{copiedKey === 'doc_text' ? 'Copied' : 'Copy'}</span>
                         </button>
                       )}
@@ -570,7 +570,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                         href={apiClient.getFileRawUrl(caseId, detectedFilePath, false)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-[#0284c7] dark:text-[#38bdf8] font-semibold cursor-pointer"
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-line bg-panel hover:bg-panel2 text-accent font-semibold cursor-pointer"
                         title="Open in new window"
                       >
                         <ExternalLink className="w-3 h-3" />
@@ -579,7 +579,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                       <a
                         href={apiClient.getFileRawUrl(caseId, detectedFilePath, true)}
                         download={fileContent.file_name}
-                        className="p-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-slate-600 dark:text-slate-400 cursor-pointer"
+                        className="p-1 rounded border border-line bg-panel hover:bg-panel2 text-dim dark:text-dim cursor-pointer"
                         title="Download raw file"
                       >
                         <Download className="w-3 h-3" />
@@ -588,9 +588,9 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                   </div>
 
                   {/* Document / Media Body */}
-                  <div className="flex-1 overflow-auto rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b]">
+                  <div className="flex-1 overflow-auto rounded border border-line bg-panel">
                     {fileContent.is_text && fileContent.text_content ? (
-                      <pre className="p-3 font-mono text-[11px] whitespace-pre-wrap leading-relaxed select-text text-[#0f172a] dark:text-[#f8fafc]">
+                      <pre className="p-3 font-mono text-[11px] whitespace-pre-wrap leading-relaxed select-text text-ink">
                         {fileContent.text_content}
                       </pre>
                     ) : fileContent.is_pdf ? (
@@ -600,7 +600,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                         className="w-full h-full border-0"
                       />
                     ) : fileContent.is_image ? (
-                      <div className="w-full h-full flex items-center justify-center p-2 bg-slate-50 dark:bg-[#0f172a]">
+                      <div className="w-full h-full flex items-center justify-center p-2 bg-panel2 dark:bg-app">
                         <img
                           src={apiClient.getFileRawUrl(caseId, detectedFilePath, false)}
                           alt={fileContent.file_name}
@@ -623,14 +623,14 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                       </div>
                     ) : (
                       // Structured file metadata card for binary files
-                      <div className="p-6 text-center text-slate-500">
+                      <div className="p-6 text-center text-dim">
                         <FileText className="w-10 h-10 text-slate-400 mx-auto mb-2" />
-                        <p className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">{fileContent.file_name}</p>
+                        <p className="font-bold text-xs text-ink">{fileContent.file_name}</p>
                         <p className="text-[11px] text-slate-400 mt-1">Binary file ({fileContent.mime_type})</p>
                         <p className="text-[11px] text-slate-400">{fileContent.file_size.toLocaleString()} bytes</p>
                         <button
                           onClick={() => setPreviewTab('hex')}
-                          className="mt-3 px-3 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white font-semibold text-xs border border-[#0369a1] cursor-pointer inline-flex items-center gap-1.5"
+                          className="mt-3 px-3 py-1.5 rounded bg-btn hover:bg-btnh text-white font-semibold text-xs border border-btnh cursor-pointer inline-flex items-center gap-1.5"
                         >
                           <Binary className="w-3.5 h-3.5" />
                           <span>View in Hex / Binary Inspector</span>
@@ -641,15 +641,15 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                 </div>
               ) : (
                 <div className="p-6 text-center text-slate-400 italic">
-                  <FileText className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-                  <p className="font-semibold text-slate-600 dark:text-slate-400">Document Preview Unavailable</p>
+                  <FileText className="w-8 h-8 text-slate-300 dark:text-ink mx-auto mb-2" />
+                  <p className="font-semibold text-dim dark:text-dim">Document Preview Unavailable</p>
                   <p className="text-[10px] text-slate-400 mt-1">
                     {contentError || 'Select a document, image, or text evidence file to render its preview.'}
                   </p>
                   {detectedFilePath && (
                     <button
                       onClick={() => setPreviewTab('hex')}
-                      className="mt-3 px-2.5 py-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#334155] text-xs font-semibold text-[#0284c7] dark:text-[#38bdf8] cursor-pointer inline-flex items-center gap-1.5"
+                      className="mt-3 px-2.5 py-1 rounded border border-line bg-panel hover:bg-panel2 text-xs font-semibold text-accent cursor-pointer inline-flex items-center gap-1.5"
                     >
                       <Binary className="w-3 h-3" />
                       <span>Try Hex / Binary Inspector</span>
@@ -661,12 +661,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
           ) : (
             // OCR / Extracted Text Preview
             <div className="h-full flex flex-col">
-              <div className="flex items-center justify-between pb-1 mb-2 border-b border-[#cbd5e1] dark:border-[#334155] text-[10px] text-slate-500">
+              <div className="flex items-center justify-between pb-1 mb-2 border-b border-line text-[10px] text-dim">
                 <span className="font-bold uppercase tracking-wider">RapidOCR Extracted Text</span>
                 {ocrText && (
                   <button
                     onClick={() => handleCopy('ocr_text', ocrText)}
-                    className="flex items-center gap-1 text-[#0284c7] dark:text-[#38bdf8] hover:underline font-semibold cursor-pointer"
+                    className="flex items-center gap-1 text-accent hover:underline font-semibold cursor-pointer"
                   >
                     <Copy className="w-3 h-3" />
                     <span>Copy Text</span>
@@ -674,12 +674,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                 )}
               </div>
               {ocrText ? (
-                <div className="flex-1 overflow-y-auto p-2 bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded whitespace-pre-wrap font-sans text-xs text-[#0f172a] dark:text-[#f8fafc] leading-relaxed select-text">
+                <div className="flex-1 overflow-y-auto p-2 bg-panel border border-line rounded whitespace-pre-wrap font-sans text-xs text-ink leading-relaxed select-text">
                   {ocrText}
                 </div>
               ) : (
                 <div className="p-6 text-center text-slate-400 italic">
-                  <p className="font-semibold text-slate-600 dark:text-slate-400">No Extracted Text</p>
+                  <p className="font-semibold text-dim dark:text-dim">No Extracted Text</p>
                   <p className="text-[10px] text-slate-400 mt-1">
                     This evidence item does not have OCR extracted text.
                   </p>
@@ -702,12 +702,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
       {/* =========================================================================
           BOTTOM HALF: DETAILS CARD (Artifact Information + Evidence Information)
           ========================================================================= */}
-      <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-[#1e293b]">
+      <div className="flex-1 flex flex-col overflow-hidden bg-panel">
         {/* Details Header & Bookmark Button */}
-        <div className="h-10 px-3 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+        <div className="h-10 px-3 bg-app border-b border-line flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <FileText className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
-            <span className="font-bold text-xs uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc]">
+            <FileText className="w-3.5 h-3.5 text-accent" />
+            <span className="font-bold text-xs uppercase tracking-wider text-ink">
               DETAILS
             </span>
           </div>
@@ -717,7 +717,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToFileSystem(detectedFilePath)}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-[#0284c7] dark:text-[#38bdf8] border border-[#cbd5e1] dark:border-[#334155] font-semibold text-[11px] shadow-2xs transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-accent border border-line font-semibold text-[11px] shadow-2xs transition-colors cursor-pointer"
                 title={`Jump to "${detectedFilePath}" in File System Explorer`}
               >
                 <FolderOpen className="w-3 h-3" />
@@ -726,10 +726,10 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
             )}
             <button
               onClick={() => setIsBookmarking(!isBookmarking)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#cbd5e1] dark:border-[#334155] font-semibold text-[11px] shadow-2xs transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line font-semibold text-[11px] shadow-2xs transition-colors cursor-pointer"
               title="Add forensic tag / bookmark"
             >
-              <Bookmark className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
+              <Bookmark className="w-3 h-3 text-accent" />
               <span>+ Bookmark</span>
             </button>
           </div>
@@ -737,19 +737,19 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
         {/* Inline Bookmark Creator if open */}
         {isBookmarking && (
-          <div className="p-3 bg-[#f8fafc] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex flex-col gap-2 shrink-0 animate-in fade-in duration-100">
+          <div className="p-3 bg-inset border-b border-line flex flex-col gap-2 shrink-0 animate-in fade-in duration-100">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">
+              <span className="font-bold text-xs text-ink">
                 Tag Evidence Item
               </span>
-              <button onClick={() => setIsBookmarking(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
+              <button onClick={() => setIsBookmarking(false)} className="text-slate-400 hover:text-dim dark:hover:text-ink cursor-pointer">
                 ✕
               </button>
             </div>
             <select
               value={selectedTag}
               onChange={(e) => setSelectedTag(e.target.value)}
-              className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded p-1 text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc]"
+              className="bg-panel border border-line rounded p-1 text-xs font-semibold text-ink"
             >
               <option value="Key Evidence">Key Evidence</option>
               <option value="Malware">Malware</option>
@@ -763,11 +763,11 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Examiner findings / notes..."
-              className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded px-2 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc]"
+              className="bg-panel border border-line rounded px-2 py-1 text-xs text-ink"
             />
             <button
               onClick={handleCreateBookmark}
-              className="py-1 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs border border-[#0369a1] cursor-pointer"
+              className="py-1 rounded bg-btn hover:bg-btnh text-white font-bold text-xs border border-btnh cursor-pointer"
             >
               Save Bookmark
             </button>
@@ -781,11 +781,11 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
         )}
 
         {/* Two-Column Key-Value Collapsible Sections */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-3 select-text bg-white dark:bg-[#1e293b]">
+        <div className="flex-1 overflow-y-auto p-3 space-y-3 select-text bg-panel">
           {!selectedRow ? (
             <div className="p-8 text-center text-slate-400 italic text-xs">
-              <Info className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-              <p className="font-semibold text-slate-600 dark:text-slate-400">No Evidence Item Selected</p>
+              <Info className="w-8 h-8 text-slate-300 dark:text-ink mx-auto mb-2" />
+              <p className="font-semibold text-dim dark:text-dim">No Evidence Item Selected</p>
               <p className="text-[11px] text-slate-400 mt-1">
                 Click any row in the center Evidence table to inspect detailed attributes and raw binary hex/media preview.
               </p>
@@ -818,8 +818,8 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
                   {isPrefetchHistoryOpen && (
                     <div className="p-2 space-y-1.5">
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 px-1 pb-1 border-b border-sky-200/50 dark:border-sky-800/50 flex items-center justify-between">
-                        <span>Target: <strong className="font-mono text-slate-700 dark:text-slate-200">{prefetchRuns.execName || 'Unknown'}</strong></span>
+                      <div className="text-[10px] text-dim dark:text-dim px-1 pb-1 border-b border-sky-200/50 dark:border-sky-800/50 flex items-center justify-between">
+                        <span>Target: <strong className="font-mono text-ink dark:text-ink">{prefetchRuns.execName || 'Unknown'}</strong></span>
                         <span>Max 8 Runs (Windows 8+)</span>
                       </div>
 
@@ -831,8 +831,8 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                               run.timestamp
                                 ? run.runNumber === 1
                                   ? 'bg-sky-100/60 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 font-semibold'
-                                  : 'bg-white dark:bg-[#1e293b] border border-slate-200 dark:border-slate-700'
-                                : 'bg-slate-50/50 dark:bg-slate-900/30 border border-dashed border-slate-200 dark:border-slate-800 opacity-60'
+                                  : 'bg-panel border border-line2 dark:border-line'
+                                : 'bg-inset/50 dark:bg-app/30 border border-dashed border-line2 dark:border-line2/60 opacity-60'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -841,14 +841,14 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                                   run.timestamp
                                     ? run.runNumber === 1
                                       ? 'bg-sky-600 text-white'
-                                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                                      : 'bg-line2 text-ink'
+                                    : 'bg-inset dark:bg-panel text-slate-400'
                                 }`}
                               >
                                 #{run.runNumber}
                               </span>
                               <div className="flex flex-col min-w-0">
-                                <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
+                                <span className="text-[11px] font-medium text-ink dark:text-ink/80 truncate">
                                   {run.label}
                                 </span>
                                 <span className="text-[9px] font-mono text-slate-400 truncate">
@@ -860,12 +860,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                             <div className="flex items-center gap-1.5 min-w-0 justify-end">
                               {run.timestamp ? (
                                 <>
-                                  <span className="font-mono text-[11px] text-slate-900 dark:text-slate-100 select-all truncate">
+                                  <span className="font-mono text-[11px] text-ink dark:text-ink select-all truncate">
                                     {run.timestamp}
                                   </span>
                                   <button
                                     onClick={() => handleCopy(`prefetch_run_${run.runNumber}`, run.timestamp)}
-                                    className="p-1 rounded hover:bg-sky-200/50 dark:hover:bg-sky-800 text-slate-500 shrink-0 cursor-pointer"
+                                    className="p-1 rounded hover:bg-sky-200/50 dark:hover:bg-sky-800 text-dim shrink-0 cursor-pointer"
                                     title={`Copy Run #${run.runNumber} timestamp`}
                                   >
                                     {copiedKey === `prefetch_run_${run.runNumber}` ? (
@@ -885,7 +885,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                         ))}
                       </div>
 
-                      <div className="p-1.5 rounded bg-slate-100/70 dark:bg-slate-800/50 text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                      <div className="p-1.5 rounded bg-inset/70 dark:bg-panel/50 text-[10px] text-dim dark:text-dim leading-tight">
                         ℹ️ Windows 8, 10, and 11 Prefetch structures maintain up to 8 execution run times (1 latest + 7 historical). Windows XP, Vista, and 7 store 1 timestamp.
                       </div>
                     </div>
@@ -894,27 +894,27 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               )}
 
               {/* Section 1: ARTIFACT INFORMATION */}
-              <div className="border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden bg-white dark:bg-[#1e293b]">
+              <div className="border border-line rounded overflow-hidden bg-panel">
                 <button
                   onClick={() => setIsArtifactInfoOpen(!isArtifactInfoOpen)}
-                  className="w-full px-3 py-1.5 bg-[#f8fafc] dark:bg-[#0f172a] flex items-center justify-between text-left font-bold text-[11px] uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc] border-b border-[#cbd5e1] dark:border-[#334155] cursor-pointer"
+                  className="w-full px-3 py-1.5 bg-inset flex items-center justify-between text-left font-bold text-[11px] uppercase tracking-wider text-ink border-b border-line cursor-pointer"
                 >
                   <div className="flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+                    <Layers className="w-3.5 h-3.5 text-accent" />
                     <span>ARTIFACT INFORMATION</span>
                   </div>
                   {isArtifactInfoOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                 </button>
 
                 {isArtifactInfoOpen && (
-                  <div className="p-2 space-y-1 divide-y divide-[#e2e8f0] dark:divide-[#334155]">
+                  <div className="p-2 space-y-1 divide-y divide-line">
                     <div className="flex items-center justify-between py-1 px-1 text-xs">
-                      <span className="font-semibold text-slate-500">Table Name</span>
-                      <span className="font-mono text-[#0f172a] dark:text-[#f8fafc]">{tableName || 'raw_data'}</span>
+                      <span className="font-semibold text-dim">Table Name</span>
+                      <span className="font-mono text-ink">{tableName || 'raw_data'}</span>
                     </div>
                     <div className="flex items-center justify-between py-1 px-1 text-xs">
-                      <span className="font-semibold text-slate-500">Row ID</span>
-                      <span className="font-mono font-bold text-[#0284c7] dark:text-[#38bdf8]">#{String(selectedRow._row_id ?? '')}</span>
+                      <span className="font-semibold text-dim">Row ID</span>
+                      <span className="font-mono font-bold text-accent">#{String(selectedRow._row_id ?? '')}</span>
                     </div>
 
                     {artifactInfoKeys
@@ -925,12 +925,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
                         return (
                           <div key={key} className="flex items-start justify-between py-1 px-1 text-xs group">
-                            <span className="font-semibold text-slate-500 max-w-[140px] truncate shrink-0" title={key}>
+                            <span className="font-semibold text-dim max-w-[140px] truncate shrink-0" title={key}>
                               {formatKeyDisplayName(key)}
                             </span>
                             <div className="flex items-center gap-1.5 max-w-[210px] min-w-0 justify-end">
                               <span
-                                className="font-mono text-[#0f172a] dark:text-[#f8fafc] truncate select-all"
+                                className="font-mono text-ink truncate select-all"
                                 title={strVal}
                               >
                                 {strVal || <span className="italic text-slate-400">—</span>}
@@ -940,7 +940,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onInspectEntity(strVal, key)}
-                                  className="p-0.5 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[#0284c7] dark:text-[#38bdf8] shrink-0 cursor-pointer"
+                                  className="p-0.5 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-accent shrink-0 cursor-pointer"
                                   title={`Inspect "${strVal}" in Connections Graph`}
                                 >
                                   <Network className="w-3 h-3" />
@@ -949,7 +949,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
                               <button
                                 onClick={() => handleCopy(key, strVal)}
-                                className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0 cursor-pointer"
+                                className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-inset dark:hover:bg-panel text-dim shrink-0 cursor-pointer"
                                 title="Copy value"
                               >
                                 {copiedKey === key ? <Check className="w-3 h-3 text-[#166534] dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
@@ -963,20 +963,20 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
               </div>
 
               {/* Section 2: EVIDENCE INFORMATION */}
-              <div className="border border-[#cbd5e1] dark:border-[#334155] rounded overflow-hidden bg-white dark:bg-[#1e293b]">
+              <div className="border border-line rounded overflow-hidden bg-panel">
                 <button
                   onClick={() => setIsEvidenceInfoOpen(!isEvidenceInfoOpen)}
-                  className="w-full px-3 py-1.5 bg-[#f8fafc] dark:bg-[#0f172a] flex items-center justify-between text-left font-bold text-[11px] uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc] border-b border-[#cbd5e1] dark:border-[#334155] cursor-pointer"
+                  className="w-full px-3 py-1.5 bg-inset flex items-center justify-between text-left font-bold text-[11px] uppercase tracking-wider text-ink border-b border-line cursor-pointer"
                 >
                   <div className="flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+                    <HardDrive className="w-3.5 h-3.5 text-accent" />
                     <span>EVIDENCE INFORMATION</span>
                   </div>
                   {isEvidenceInfoOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                 </button>
 
                 {isEvidenceInfoOpen && (
-                  <div className="p-2 space-y-1 divide-y divide-[#e2e8f0] dark:divide-[#334155]">
+                  <div className="p-2 space-y-1 divide-y divide-line">
                     {evidenceInfoKeys.length === 0 ? (
                       <div className="p-2 text-slate-400 italic text-xs">No additional attributes.</div>
                     ) : (
@@ -986,13 +986,13 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
                         return (
                           <div key={key} className="flex items-start justify-between py-1 px-1 text-xs group">
-                            <span className="font-semibold text-slate-500 max-w-[140px] truncate shrink-0" title={key}>
+                            <span className="font-semibold text-dim max-w-[140px] truncate shrink-0" title={key}>
                               {formatKeyDisplayName(key)}
                             </span>
 
                             <div className="flex items-center gap-1.5 max-w-[210px] min-w-0 justify-end">
                               <span
-                                className="font-mono text-[#0f172a] dark:text-[#f8fafc] truncate select-all"
+                                className="font-mono text-ink truncate select-all"
                                 title={strVal}
                               >
                                 {strVal || <span className="italic text-slate-400">—</span>}
@@ -1002,7 +1002,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onInspectEntity(strVal, key)}
-                                  className="p-0.5 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[#0284c7] dark:text-[#38bdf8] shrink-0 cursor-pointer"
+                                  className="p-0.5 rounded hover:bg-sky-100 dark:hover:bg-sky-900/50 text-accent shrink-0 cursor-pointer"
                                   title={`Inspect "${strVal}" in Connections Graph`}
                                 >
                                   <Network className="w-3 h-3" />
@@ -1011,7 +1011,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
 
                               <button
                                 onClick={() => handleCopy(key, strVal)}
-                                className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0 cursor-pointer"
+                                className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-inset dark:hover:bg-panel text-dim shrink-0 cursor-pointer"
                                 title="Copy value"
                               >
                                 {copiedKey === key ? <Check className="w-3 h-3 text-[#166534] dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}

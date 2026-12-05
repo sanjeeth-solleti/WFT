@@ -53,7 +53,7 @@ function getHiveColor(hiveType: string): string {
   if (h.includes('NTUSER')) return 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
   if (h.includes('USRCLASS')) return 'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800';
   if (h.includes('AMCACHE')) return 'bg-teal-100 text-teal-800 border-teal-300 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800';
-  return 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  return 'bg-inset text-ink border-line dark:bg-panel dark:text-ink/80 dark:border-line';
 }
 
 export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
@@ -330,7 +330,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
             e.stopPropagation();
             onInspectEntity?.(val);
           }}
-          className="text-[#0284c7] dark:text-[#38bdf8] hover:underline font-bold inline-block cursor-pointer"
+          className="text-accent hover:underline font-bold inline-block cursor-pointer"
           title={`Inspect entity "${val}" in Connections Entity Graph`}
         >
           {val}
@@ -347,25 +347,25 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
   return (
     <div
       ref={containerRef}
-      className="flex-1 flex overflow-hidden w-full h-full bg-[#f1f5f9] dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] font-sans relative"
+      className="flex-1 flex overflow-hidden w-full h-full bg-app text-ink font-sans relative"
     >
       {/* LEFT PANE: PLUGINS LIST & FILTERS (Resizable) */}
       <aside
         style={{ width: `${leftPane.width}px` }}
-        className="bg-white dark:bg-[#1e293b] border-r border-[#cbd5e1] dark:border-[#334155] flex flex-col h-full shrink-0 shadow-xs overflow-hidden"
+        className="bg-panel border-r border-line flex flex-col h-full shrink-0 shadow-xs overflow-hidden"
       >
         {/* Header toolbar */}
-        <div className="p-3 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a] flex flex-col gap-2 shrink-0">
+        <div className="p-3 border-b border-line bg-inset flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded bg-sky-100 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-800 text-[#0284c7] dark:text-[#38bdf8]">
+              <div className="p-1.5 rounded bg-sky-100 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-800 text-accent">
                 <Cpu className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[#0f172a] dark:text-[#f8fafc]">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-ink">
                   RegRipper Plugins
                 </h2>
-                <span className="text-[10px] text-slate-500 font-mono">
+                <span className="text-[10px] text-dim font-mono">
                   {plugins.length} plugins parsed
                 </span>
               </div>
@@ -374,10 +374,10 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
             <button
               onClick={handleTriggerRun}
               disabled={isReRunning}
-              className="flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] rounded text-xs font-semibold shadow-2xs text-[#0f172a] dark:text-[#f8fafc] cursor-pointer disabled:opacity-50 transition-colors"
+              className="flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 border border-line rounded text-xs font-semibold shadow-2xs text-ink cursor-pointer disabled:opacity-50 transition-colors"
               title="Re-run RegRipper 4.0 analysis on all registry hives"
             >
-              <RotateCcw className={`w-3 h-3 text-[#0284c7] ${isReRunning ? 'animate-spin' : ''}`} />
+              <RotateCcw className={`w-3 h-3 text-accent ${isReRunning ? 'animate-spin' : ''}`} />
               <span>{isReRunning ? 'Running...' : 'Re-run'}</span>
             </button>
           </div>
@@ -390,7 +390,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search plugins, categories, MITRE IDs..."
-              className="w-full bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-8 pr-2 py-1.5 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0284c7] shadow-2xs"
+              className="w-full bg-white dark:bg-app border border-line rounded pl-8 pr-2 py-1.5 text-xs text-ink placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-accent shadow-2xs"
             />
           </div>
 
@@ -400,8 +400,8 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
               onClick={() => setHiveFilter('ALL')}
               className={`px-2 py-0.5 rounded font-medium border cursor-pointer shrink-0 transition-colors ${
                 hiveFilter === 'ALL'
-                  ? 'bg-[#0284c7] text-white border-[#0284c7]'
-                  : 'bg-white dark:bg-[#0f172a] text-slate-600 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155]'
+                  ? 'bg-btn text-white border-accent'
+                  : 'bg-white dark:bg-app text-dim dark:text-ink/80 border-line hover:bg-inset dark:hover:bg-panel2'
               }`}
             >
               All Hives
@@ -412,8 +412,8 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                 onClick={() => setHiveFilter(h)}
                 className={`px-2 py-0.5 rounded font-mono uppercase font-medium border cursor-pointer shrink-0 transition-colors ${
                   hiveFilter === h
-                    ? 'bg-[#0284c7] text-white border-[#0284c7]'
-                    : 'bg-white dark:bg-[#0f172a] text-slate-600 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155]'
+                    ? 'bg-btn text-white border-accent'
+                    : 'bg-white dark:bg-app text-dim dark:text-ink/80 border-line hover:bg-inset dark:hover:bg-panel2'
                 }`}
               >
                 {h}
@@ -428,8 +428,8 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                 onClick={() => setCategoryFilter('ALL')}
                 className={`px-1.5 py-0.5 rounded font-medium border cursor-pointer shrink-0 transition-colors ${
                   categoryFilter === 'ALL'
-                    ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 border-transparent font-bold'
-                    : 'bg-white dark:bg-[#0f172a] text-slate-500 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155]'
+                    ? 'bg-slate-800 text-white dark:bg-line2 dark:text-ink border-transparent font-bold'
+                    : 'bg-white dark:bg-app text-dim dark:text-ink/80 border-line hover:bg-inset dark:hover:bg-panel2'
                 }`}
               >
                 All Categories
@@ -440,8 +440,8 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                   onClick={() => setCategoryFilter(c)}
                   className={`px-1.5 py-0.5 rounded capitalize font-medium border cursor-pointer shrink-0 transition-colors ${
                     categoryFilter === c
-                      ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 border-transparent font-bold'
-                      : 'bg-white dark:bg-[#0f172a] text-slate-500 dark:text-slate-300 border-[#cbd5e1] dark:border-[#334155] hover:bg-slate-100 dark:hover:bg-[#334155]'
+                      ? 'bg-slate-800 text-white dark:bg-line2 dark:text-ink border-transparent font-bold'
+                      : 'bg-white dark:bg-app text-dim dark:text-ink/80 border-line hover:bg-inset dark:hover:bg-panel2'
                   }`}
                 >
                   {c}
@@ -452,14 +452,14 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
         </div>
 
         {/* Plugins List */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[#cbd5e1]/40 dark:divide-[#334155]/40 select-none">
+        <div className="flex-1 overflow-y-auto divide-y divide-line/40 dark:divide-line/40 select-none">
           {isLoading ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-500 gap-2">
-              <Loader2 className="w-5 h-5 animate-spin text-[#0284c7]" />
+            <div className="py-12 flex flex-col items-center justify-center text-dim gap-2">
+              <Loader2 className="w-5 h-5 animate-spin text-accent" />
               <span className="text-xs">Loading RegRipper plugins...</span>
             </div>
           ) : filteredPlugins.length === 0 ? (
-            <div className="py-12 px-4 text-center text-slate-500 text-xs">
+            <div className="py-12 px-4 text-center text-dim text-xs">
               <AlertTriangle className="w-6 h-6 mx-auto mb-2 text-amber-500" />
               <p className="font-semibold">No plugins match current filters.</p>
               <button
@@ -468,7 +468,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                   setHiveFilter('ALL');
                   setCategoryFilter('ALL');
                 }}
-                className="mt-2 text-[#0284c7] hover:underline font-bold text-xs cursor-pointer"
+                className="mt-2 text-accent hover:underline font-bold text-xs cursor-pointer"
               >
                 Reset filters
               </button>
@@ -505,12 +505,12 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                   className={`p-3 cursor-pointer transition-all flex flex-col gap-1 ${
                     isSelected
                       ? 'bg-sky-50 dark:bg-sky-950/40 border-l-4 border-l-[#0284c7]'
-                      : 'hover:bg-slate-50 dark:hover:bg-[#334155]/40'
+                      : 'hover:bg-panel2/40'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc] truncate">
+                      <span className="font-bold text-xs text-ink truncate">
                         {plugin.plugin_name}
                       </span>
                       {plugin.plugin_version && (
@@ -525,7 +525,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                   </div>
 
                   {/* Summary preview */}
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                  <p className="text-[11px] text-dim dark:text-ink/80 line-clamp-2 leading-relaxed">
                     {plugin.summary_line || plugin.description}
                   </p>
 
@@ -536,7 +536,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                           {plugin.mitre_attack}
                         </span>
                       )}
-                      <span className="capitalize truncate text-slate-500 font-medium">
+                      <span className="capitalize truncate text-dim font-medium">
                         {plugin.category}
                       </span>
                     </div>
@@ -561,19 +561,19 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
       />
 
       {/* RIGHT MAIN PANE: PLUGIN REPORT VIEWER (flex-1) */}
-      <section className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-[#0f172a] min-w-0">
+      <section className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-app min-w-0">
         {selectedPlugin ? (
           <>
             {/* Report Header Bar */}
-            <div className="p-4 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#1e293b] flex flex-col gap-3 shrink-0">
+            <div className="p-4 border-b border-line bg-panel2 dark:bg-panel flex flex-col gap-3 shrink-0">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex flex-col gap-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc] tracking-tight">
+                    <h1 className="text-base font-bold text-ink tracking-tight">
                       {selectedPlugin.plugin_name}
                     </h1>
                     {selectedPlugin.plugin_version && (
-                      <span className="text-xs text-slate-500 font-mono">
+                      <span className="text-xs text-dim font-mono">
                         v.{selectedPlugin.plugin_version}
                       </span>
                     )}
@@ -585,11 +585,11 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                         MITRE: {selectedPlugin.mitre_attack}
                       </span>
                     )}
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-[#cbd5e1] dark:border-slate-700 font-medium capitalize">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-inset dark:bg-panel text-ink dark:text-ink/80 border border-line dark:border-line font-medium capitalize">
                       {selectedPlugin.category}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                  <p className="text-xs text-dim dark:text-ink/80">
                     {selectedPlugin.description}
                   </p>
                 </div>
@@ -604,13 +604,13 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                       value={reportSearch}
                       onChange={(e) => setReportSearch(e.target.value)}
                       placeholder="Find in report..."
-                      className="w-full bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#0284c7]"
+                      className="w-full bg-white dark:bg-app border border-line rounded pl-7 pr-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
                     />
                   </div>
 
                   <button
                     onClick={handleCopyReport}
-                    className="flex items-center gap-1 px-3 py-1 bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] rounded text-xs font-semibold shadow-2xs text-[#0f172a] dark:text-[#f8fafc] cursor-pointer transition-colors"
+                    className="flex items-center gap-1 px-3 py-1 bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 border border-line rounded text-xs font-semibold shadow-2xs text-ink cursor-pointer transition-colors"
                     title="Copy complete report text to clipboard"
                   >
                     {isCopied ? (
@@ -620,7 +620,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-slate-500" />
+                        <Copy className="w-3.5 h-3.5 text-dim" />
                         <span>Copy Output</span>
                       </>
                     )}
@@ -629,7 +629,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
               </div>
 
               {detectedEntities.length > 0 && (
-                <div className="pt-2 border-t border-[#e2e8f0] dark:border-[#334155] flex items-center gap-1.5 flex-wrap">
+                <div className="pt-2 border-t border-line2 flex items-center gap-1.5 flex-wrap">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
                     Extracted Entities:
                   </span>
@@ -639,7 +639,7 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
                       type="button"
                       data-testid={`regripper-entity-chip-${ent}`}
                       onClick={() => onInspectEntity?.(ent)}
-                      className="px-2 py-0.5 rounded bg-white hover:bg-sky-50 dark:bg-[#0f172a] dark:hover:bg-[#0c4a6e] border border-[#cbd5e1] dark:border-[#334155] text-[11px] font-mono text-[#0284c7] dark:text-[#38bdf8] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      className="px-2 py-0.5 rounded bg-white hover:bg-sky-50 dark:bg-app dark:hover:bg-sel border border-line text-[11px] font-mono text-accent inline-flex items-center gap-1 cursor-pointer transition-colors"
                       title={`Inspect "${ent}" in Connections Graph`}
                     >
                       <Network className="w-3 h-3 shrink-0" />
@@ -651,20 +651,20 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
             </div>
 
             {/* Main Report Monospace Card with Line Numbers */}
-            <div className="flex-1 overflow-y-auto p-4 bg-[#f8fafc] dark:bg-[#0f172a]">
+            <div className="flex-1 overflow-y-auto p-4 bg-inset">
               {isLoadingDetail ? (
-                <div className="h-64 flex flex-col items-center justify-center text-slate-500 gap-2">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#0284c7]" />
+                <div className="h-64 flex flex-col items-center justify-center text-dim gap-2">
+                  <Loader2 className="w-6 h-6 animate-spin text-accent" />
                   <span className="text-xs">Loading {selectedPlugin.plugin_name} report...</span>
                 </div>
               ) : !pluginDetail?.report_text ? (
-                <div className="p-8 text-center text-slate-500 text-xs">
+                <div className="p-8 text-center text-dim text-xs">
                   <AlertTriangle className="w-6 h-6 mx-auto mb-2 text-amber-500" />
                   <p>No report text available for this plugin.</p>
                 </div>
               ) : (
-                <div className="border border-[#cbd5e1] dark:border-[#334155] rounded-md bg-white dark:bg-[#1e293b] shadow-2xs overflow-hidden">
-                  <div className="px-3 py-1.5 border-b border-[#cbd5e1] dark:border-[#334155] bg-slate-50 dark:bg-[#0f172a] flex items-center justify-between text-[11px] text-slate-500">
+                <div className="border border-line rounded-md bg-panel shadow-2xs overflow-hidden">
+                  <div className="px-3 py-1.5 border-b border-line bg-panel2 dark:bg-app flex items-center justify-between text-[11px] text-dim">
                     <span className="font-mono">
                       Report: {selectedPlugin.plugin_name}.pl &bull; Hive: {selectedPlugin.hive_name}
                     </span>
@@ -675,11 +675,11 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
 
                   <div className="p-4 font-mono text-xs leading-relaxed overflow-x-auto whitespace-pre select-text">
                     {pluginDetail.report_text.split(/\r?\n/).map((line: string, idx: number) => (
-                      <div key={idx} className="flex hover:bg-slate-50 dark:hover:bg-[#334155]/20 px-1 py-0.2 rounded">
+                      <div key={idx} className="flex hover:bg-panel2/20 px-1 py-0.2 rounded">
                         <span className="w-10 shrink-0 text-slate-400 select-none text-right pr-3 font-mono text-[11px]">
                           {idx + 1}
                         </span>
-                        <span className="text-[#0f172a] dark:text-[#f8fafc] flex-1">
+                        <span className="text-ink flex-1">
                           {renderReportLine(line, idx)}
                         </span>
                       </div>
@@ -691,12 +691,12 @@ export const RegRipperExplorer: React.FC<RegRipperExplorerProps> = ({
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-3">
-            <Cpu className="w-12 h-12 text-slate-300 dark:text-slate-600" />
+            <Cpu className="w-12 h-12 text-slate-300 dark:text-dim/60" />
             <div className="text-center">
-              <h3 className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc]">
+              <h3 className="font-bold text-sm text-ink">
                 No RegRipper Plugin Selected
               </h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm">
+              <p className="text-xs text-dim mt-1 max-w-sm">
                 Choose a plugin from the left sidebar or from the RegRipper dropdown in the top header to examine parsed Windows Registry analysis.
               </p>
             </div>

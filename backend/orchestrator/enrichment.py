@@ -933,15 +933,16 @@ class FileEnrichmentEngine:
         except ValueError:
             pass
 
-        ext = file_path.suffix.lower()
-        if ext in self._NON_YARA_BINARY_EXTENSIONS:
-            return False
-
-        # Always scan PEs (MZ header) and LNK files
+        # Always scan PEs (MZ header) and LNK files regardless of extension so
+        # malware renamed to .dat/.tmp/.log/.db or dropped extensionless is still scanned
         if len(data) >= 2 and data[:2] == b"MZ":
             return True
         if len(data) >= 8 and data[:8] == b"\x4c\x00\x00\x00\x01\x14\x02\x00":
             return True
+
+        ext = file_path.suffix.lower()
+        if ext in self._NON_YARA_BINARY_EXTENSIONS:
+            return False
 
         # Reject known binary forensic containers by magic bytes
         if any(data.startswith(magic) for magic in self._BINARY_CONTAINER_MAGICS):

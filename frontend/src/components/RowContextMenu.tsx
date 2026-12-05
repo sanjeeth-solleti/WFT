@@ -505,7 +505,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         left: coords.left,
         zIndex: 99999,
       }}
-      className="w-72 max-h-[calc(100vh-24px)] overflow-y-auto bg-white dark:bg-[#0f172a] rounded-lg shadow-2xl border border-slate-200 dark:border-[#334155] py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100 flex flex-col font-sans"
+      className="w-72 max-h-[calc(100vh-24px)] overflow-y-auto bg-white dark:bg-app rounded-lg shadow-2xl border border-line2 dark:border-line py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100 flex flex-col font-sans"
     >
       {/* Toast / Status banner */}
       {statusMsg && (
@@ -519,7 +519,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
           }`}
         >
           {isProcessingAction ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#0284c7]" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-accent" />
           ) : statusMsg.type === 'success' ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           ) : (
@@ -532,9 +532,9 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
       {/* --------------------------------------------------------------------- */}
       {/* SECTION 1: FORENSIC TAGS & BOOKMARKS                                  */}
       {/* --------------------------------------------------------------------- */}
-      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center justify-between">
+      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-dim uppercase tracking-wider flex items-center justify-between">
         <span className="flex items-center gap-1.5">
-          <Bookmark className="w-3 h-3 text-[#0284c7]" />
+          <Bookmark className="w-3 h-3 text-accent" />
           <span>Forensic Tags & Bookmarks</span>
         </span>
         {existingBookmark && (
@@ -554,7 +554,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
               onClick={() => handleTagBookmark(tag.id)}
               className={`flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-semibold border transition-all cursor-pointer ${
                 isTaggedWithThis
-                  ? 'border-[#0284c7] bg-sky-50 dark:bg-sky-950/50 text-[#0284c7] shadow-2xs'
+                  ? 'border-accent bg-sky-50 dark:bg-sky-950/50 text-accent shadow-2xs'
                   : `${tag.badgeClass} hover:opacity-90`
               }`}
             >
@@ -570,27 +570,27 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         <button
           disabled={isProcessingAction}
           onClick={() => setIsNoteInputOpen(true)}
-          className="flex items-center gap-2 px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+          className="flex items-center gap-2 px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
         >
           <Edit3 className="w-3.5 h-3.5 text-slate-400" />
           <span>Bookmark with Custom Note...</span>
         </button>
       ) : (
-        <div className="mx-2 my-1 p-2 rounded bg-slate-50 dark:bg-[#1e293b]/70 border border-[#cbd5e1] dark:border-[#334155] flex flex-col gap-1.5">
-          <label className="text-[10px] font-semibold text-slate-500 uppercase">Examiner Note:</label>
+        <div className="mx-2 my-1 p-2 rounded bg-panel2 dark:bg-panel/70 border border-line flex flex-col gap-1.5">
+          <label className="text-[10px] font-semibold text-dim uppercase">Examiner Note:</label>
           <textarea
             autoFocus
             rows={2}
             value={customNote}
             onChange={(e) => setCustomNote(e.target.value)}
             placeholder="Analysis findings, IOC notes, artifact context..."
-            className="w-full text-xs p-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] resize-none focus:outline-hidden focus:border-[#0284c7]"
+            className="w-full text-xs p-1.5 rounded border border-line dark:border-line bg-white dark:bg-app text-ink resize-none focus:outline-hidden focus:border-accent"
           />
           <div className="flex items-center justify-between gap-1 mt-1">
             <select
               value={selectedTagForNote}
               onChange={(e) => setSelectedTagForNote(e.target.value)}
-              className="text-[11px] px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-200"
+              className="text-[11px] px-1.5 py-1 rounded border border-line dark:border-line bg-white dark:bg-app text-ink dark:text-ink"
             >
               {FORENSIC_TAGS.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -602,14 +602,14 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
               <button
                 type="button"
                 onClick={() => setIsNoteInputOpen(false)}
-                className="px-2 py-1 text-[11px] rounded text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                className="px-2 py-1 text-[11px] rounded text-dim hover:text-ink dark:hover:text-ink/80"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => handleTagBookmark(selectedTagForNote, customNote)}
-                className="px-2.5 py-1 text-[11px] font-bold rounded bg-[#0284c7] text-white hover:bg-[#0369a1] shadow-2xs"
+                className="px-2.5 py-1 text-[11px] font-bold rounded bg-btn text-white hover:bg-btnh shadow-2xs"
               >
                 Save
               </button>
@@ -630,13 +630,13 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         </button>
       )}
 
-      <div className="my-1 border-b border-slate-200 dark:border-[#1e293b]" />
+      <div className="my-1 border-b border-line2 dark:border-panel" />
 
       {/* --------------------------------------------------------------------- */}
       {/* SECTION 2: FORENSIC EXPORT OPTIONS                                    */}
       {/* --------------------------------------------------------------------- */}
-      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-        <FileDown className="w-3 h-3 text-[#0284c7]" />
+      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-dim uppercase tracking-wider flex items-center gap-1.5">
+        <FileDown className="w-3 h-3 text-accent" />
         <span>Forensic Export Options</span>
       </div>
 
@@ -647,11 +647,11 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         title={hasFilePath ? detectedFilePath : 'No raw file path associated with this record'}
         className={`flex items-center gap-2 px-3 py-1.5 text-left mx-1 rounded transition-colors ${
           hasFilePath && !isProcessingAction
-            ? 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] cursor-pointer'
-            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+            ? 'text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent cursor-pointer'
+            : 'text-slate-400 dark:text-dim/60 cursor-not-allowed opacity-60'
         }`}
       >
-        <FileDown className="w-3.5 h-3.5 text-[#0284c7] shrink-0" />
+        <FileDown className="w-3.5 h-3.5 text-accent shrink-0" />
         <span className="truncate">
           Export / Download Raw File {detectedFileName ? `(${detectedFileName})` : ''}
         </span>
@@ -661,7 +661,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
       <button
         disabled={isProcessingAction}
         onClick={handleSaveToFolder}
-        className="flex items-center gap-2 px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+        className="flex items-center gap-2 px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
       >
         <FolderSymlink className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span>Export File / Folder to Custom Destination...</span>
@@ -674,8 +674,8 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         title={canExportFolder ? `Package ${effectiveFolderPath} as .zip` : 'Only enabled for directory rows'}
         className={`flex items-center gap-2 px-3 py-1.5 text-left mx-1 rounded transition-colors ${
           canExportFolder && !isProcessingAction
-            ? 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] cursor-pointer'
-            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+            ? 'text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent cursor-pointer'
+            : 'text-slate-400 dark:text-dim/60 cursor-not-allowed opacity-60'
         }`}
       >
         <FolderArchive className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -686,7 +686,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
       <button
         disabled={isProcessingAction}
         onClick={handleExportTableToCsv}
-        className="flex items-center gap-2 px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+        className="flex items-center gap-2 px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
       >
         <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
         <span>Export Current Table View to CSV</span>
@@ -696,19 +696,19 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
       <button
         disabled={isProcessingAction}
         onClick={handleExportRowAsJson}
-        className="flex items-center gap-2 px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+        className="flex items-center gap-2 px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
       >
         <FileCode className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
         <span>Export Selected Row as JSON</span>
       </button>
 
-      <div className="my-1 border-b border-slate-200 dark:border-[#1e293b]" />
+      <div className="my-1 border-b border-line2 dark:border-panel" />
 
       {/* --------------------------------------------------------------------- */}
       {/* SECTION 2B: FORENSIC PIVOT & GRAPH                                    */}
       {/* --------------------------------------------------------------------- */}
-      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-        <Network className="w-3 h-3 text-[#0284c7]" />
+      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-dim uppercase tracking-wider flex items-center gap-1.5">
+        <Network className="w-3 h-3 text-accent" />
         <span>Forensic Pivot & Graph</span>
       </div>
 
@@ -718,11 +718,11 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         title={detectedEntity ? `Inspect "${detectedEntity}" in Connections Graph` : 'No entity detected on this row'}
         className={`flex items-center gap-2 px-3 py-1.5 text-left mx-1 rounded transition-colors ${
           detectedEntity && !isProcessingAction
-            ? 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] cursor-pointer'
-            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+            ? 'text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent cursor-pointer'
+            : 'text-slate-400 dark:text-dim/60 cursor-not-allowed opacity-60'
         }`}
       >
-        <Network className="w-3.5 h-3.5 text-[#0284c7] shrink-0" />
+        <Network className="w-3.5 h-3.5 text-accent shrink-0" />
         <span className="truncate">
           Inspect in Connections Graph {detectedEntity ? `(${detectedEntity})` : ''}
         </span>
@@ -734,28 +734,28 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         title={detectedTimestamp ? `Pivot ±5m around ${detectedTimestamp}` : 'No timestamp detected on this row'}
         className={`flex items-center gap-2 px-3 py-1.5 text-left mx-1 rounded transition-colors ${
           detectedTimestamp && !isProcessingAction
-            ? 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] cursor-pointer'
-            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+            ? 'text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent cursor-pointer'
+            : 'text-slate-400 dark:text-dim/60 cursor-not-allowed opacity-60'
         }`}
       >
         <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span className="truncate">Pivot ±5m in Timeline</span>
       </button>
 
-      <div className="my-1 border-b border-slate-200 dark:border-[#1e293b]" />
+      <div className="my-1 border-b border-line2 dark:border-panel" />
 
       {/* --------------------------------------------------------------------- */}
       {/* SECTION 3: QUICK COPY ACTIONS                                         */}
       {/* --------------------------------------------------------------------- */}
-      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-        <Copy className="w-3 h-3 text-[#0284c7]" />
+      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 dark:text-dim uppercase tracking-wider flex items-center gap-1.5">
+        <Copy className="w-3 h-3 text-accent" />
         <span>Quick Copy Actions</span>
       </div>
 
       {/* Copy Cell Value */}
       <button
         onClick={() => handleCopy(String(cellValue ?? ''), 'cell')}
-        className="flex items-center justify-between px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+        className="flex items-center justify-between px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
       >
         <span className="flex items-center gap-2 truncate">
           {copiedAction === 'cell' ? (
@@ -778,8 +778,8 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
         onClick={() => handleCopy(detectedFilePath, 'path')}
         className={`flex items-center justify-between px-3 py-1.5 text-left mx-1 rounded transition-colors ${
           detectedFilePath
-            ? 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] cursor-pointer'
-            : 'text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+            ? 'text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent cursor-pointer'
+            : 'text-slate-400 dark:text-dim/60 cursor-not-allowed opacity-60'
         }`}
       >
         <span className="flex items-center gap-2 truncate">
@@ -795,7 +795,7 @@ export const RowContextMenu: React.FC<RowContextMenuProps> = ({
       {/* Copy Full Row (JSON) */}
       <button
         onClick={() => handleCopy(JSON.stringify(row, null, 2), 'row')}
-        className="flex items-center justify-between px-3 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1e293b] hover:text-[#0284c7] transition-colors cursor-pointer text-left mx-1 rounded"
+        className="flex items-center justify-between px-3 py-1.5 text-ink dark:text-ink hover:bg-inset dark:hover:bg-panel hover:text-accent transition-colors cursor-pointer text-left mx-1 rounded"
       >
         <span className="flex items-center gap-2 truncate">
           {copiedAction === 'row' ? (

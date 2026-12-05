@@ -229,7 +229,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       label: 'Timeline',
       icon: Clock,
       badge: totalTimeline,
-      badgeColor: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600',
+      badgeColor: 'bg-line2 text-ink border-line',
       description: 'Unified super-timeline chronological explorer',
     },
   ];
@@ -239,17 +239,17 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   const activeLabel = activeTab === 'process' ? 'Execution Logs' : activeView.label;
 
   return (
-    <header className="h-11 bg-white dark:bg-[#1e293b] border-b border-[#cbd5e1] dark:border-[#334155] px-3 flex items-center justify-between gap-2 select-none z-50 shadow-xs font-sans w-full min-w-0 shrink-0">
+    <header className="h-11 bg-panel border-b border-line px-3 flex items-center justify-between gap-2 select-none z-50 shadow-xs font-sans w-full min-w-0 shrink-0">
       {/* Brand & Case Selector */}
       <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-        <div className="flex items-center gap-2 pr-2.5 border-r border-[#cbd5e1] dark:border-[#334155] shrink-0" title="Windows Forensic Toolkit (WFT)">
-          <div className="w-8 h-6 rounded bg-[#0284c7] dark:bg-[#0369a1] flex items-center justify-center text-white font-black tracking-wider text-[10px] border border-[#0369a1] dark:border-[#0284c7] shrink-0">
+        <div className="flex items-center gap-2 pr-2.5 border-r border-line shrink-0" title="Windows Forensic Toolkit (WFT)">
+          <div className="w-8 h-6 rounded bg-btn dark:bg-btnh flex items-center justify-center text-white font-black tracking-wider text-[10px] border border-btnh dark:border-accent shrink-0">
             WFT
           </div>
-          <span className="font-extrabold text-xs tracking-wide text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1.5 leading-none shrink-0">
+          <span className="font-extrabold text-xs tracking-wide text-ink flex items-center gap-1.5 leading-none shrink-0">
             <span className="hidden sm:inline">WINDOWS FORENSIC TOOLKIT</span>
             <span className="sm:hidden">WFT</span>
-            <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#0f172a] text-[#0284c7] dark:text-[#38bdf8] border border-[#cbd5e1] dark:border-[#334155]">
+            <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-inset dark:bg-app text-accent border border-line">
               EXAMINE
             </span>
           </span>
@@ -276,7 +276,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                   aria-label="Active Evidence Case"
                   value={currentCaseId}
                   onChange={(e) => onSelectCase(e.target.value)}
-                  className="w-full h-full bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] hover:border-slate-400 focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc] text-xs rounded pl-7 pr-6 py-1 focus:outline-none focus:ring-1 focus:ring-[#0284c7] font-mono transition-colors shadow-2xs truncate"
+                  className="w-full h-full bg-white dark:bg-app border border-line hover:border-slate-400 focus:border-accent text-ink text-xs rounded pl-7 pr-6 py-1 focus:outline-none focus:ring-1 focus:ring-accent font-mono transition-colors shadow-2xs truncate"
                 >
                   {uniqueCases.length === 0 ? (
                     <option value="">No Cases</option>
@@ -308,7 +308,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
           <button
             onClick={onOpenNewCaseModal}
-            className="flex items-center gap-1 px-2.5 py-1 bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold rounded border border-[#0369a1] shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2.5 py-1 bg-btn hover:bg-btnh text-white text-xs font-semibold rounded border border-btnh shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Create New Case / Process Evidence"
           >
             <PlusCircle className="w-3.5 h-3.5" />
@@ -317,26 +317,26 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
           <button
             onClick={onOpenKeywordManager}
-            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#cbd5e1] dark:border-[#334155] text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Manage Case Keyword Lists & IOCs"
           >
-            <Hash className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+            <Hash className="w-3.5 h-3.5 text-accent" />
             <span>Keywords</span>
           </button>
 
           <button
             onClick={onOpenToolPaths}
-            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#cbd5e1] dark:border-[#334155] text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Configure External Tool Paths & Environment"
           >
-            <Settings className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <Settings className="w-3.5 h-3.5 text-dim dark:text-dim" />
             <span>Tool Paths</span>
           </button>
 
           <button
             onClick={onRefresh}
-            className={`p-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0 ${
-              isRefreshing ? 'animate-spin text-[#0284c7]' : ''
+            className={`p-1 rounded border border-line bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-dim dark:text-ink/80 transition-colors cursor-pointer shrink-0 ${
+              isRefreshing ? 'animate-spin text-accent' : ''
             }`}
             title="Refresh Case Data"
           >
@@ -351,14 +351,14 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={() => setIsDropdownOpen((prev) => !prev)}
           className={`flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-semibold shadow-2xs transition-all cursor-pointer ${
             isDropdownOpen
-              ? 'bg-sky-50 dark:bg-[#0c4a6e]/40 border-[#0284c7] dark:border-[#38bdf8] text-[#0284c7] dark:text-[#38bdf8]'
-              : 'bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#1e293b] border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc]'
+              ? 'bg-sky-50 dark:bg-sel/40 border-accent text-accent'
+              : 'bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel border-line text-ink'
           }`}
           title="Select Active Forensic View"
           aria-haspopup="true"
           aria-expanded={isDropdownOpen}
         >
-          <ActiveIcon className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+          <ActiveIcon className="w-4 h-4 text-accent shrink-0" />
           <span className="font-bold text-xs tracking-tight">{activeLabel}</span>
           {activeTab !== 'process' && activeView.badge !== undefined && activeView.badge > 0 && (
             <span
@@ -369,14 +369,14 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           )}
           <ChevronDown
             className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${
-              isDropdownOpen ? 'rotate-180 text-[#0284c7] dark:text-[#38bdf8]' : ''
+              isDropdownOpen ? 'rotate-180 text-accent' : ''
             }`}
           />
         </button>
 
         {isDropdownOpen && (
-          <div className="absolute left-0 mt-1 w-72 bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-lg shadow-xl z-50 overflow-hidden py-1 animate-in fade-in duration-150">
-            <div className="px-3 py-1.5 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
+          <div className="absolute left-0 mt-1 w-72 bg-panel border border-line rounded-lg shadow-xl z-50 overflow-hidden py-1 animate-in fade-in duration-150">
+            <div className="px-3 py-1.5 border-b border-line bg-inset">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                 FORENSIC VIEWS
               </span>
@@ -394,23 +394,23 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                     }}
                     className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-xs ${
                       isActive
-                        ? 'bg-sky-50 dark:bg-[#0c4a6e]/50 text-[#0284c7] dark:text-[#38bdf8] font-bold'
-                        : 'hover:bg-slate-100 dark:hover:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc]'
+                        ? 'bg-sky-50 dark:bg-sel/50 text-accent font-bold'
+                        : 'hover:bg-inset text-ink'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
                         className={`p-1 rounded shrink-0 ${
                           isActive
-                            ? 'bg-[#0284c7] text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                            ? 'bg-btn text-white'
+                            : 'bg-inset dark:bg-panel text-dim dark:text-dim'
                         }`}
                       >
                         <ItemIcon className="w-3.5 h-3.5" />
                       </div>
                       <div className="truncate">
                         <div className="leading-tight">{item.label}</div>
-                        <div className="text-[10px] text-slate-400 dark:text-slate-400 font-normal truncate">
+                        <div className="text-[10px] text-slate-400 dark:text-dim font-normal truncate">
                           {item.description}
                         </div>
                       </div>
@@ -423,7 +423,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                           {item.badge.toLocaleString()}
                         </span>
                       )}
-                      {isActive && <Check className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />}
+                      {isActive && <Check className="w-3.5 h-3.5 text-accent" />}
                     </div>
                   </button>
                 );
@@ -435,10 +435,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
       {/* Right Controls: Dedicated Execution Logs Toggle + Theme Switcher */}
       <div className="shrink-0 ml-auto flex items-center gap-2">
-        <div className="hidden 2xl:flex items-center gap-2 pr-2 border-r border-[#cbd5e1] dark:border-[#334155] text-xs text-slate-500 dark:text-slate-400 font-mono">
+        <div className="hidden 2xl:flex items-center gap-2 pr-2 border-r border-line text-xs text-dim dark:text-dim font-mono">
           <div className="flex items-center gap-1" title="Total Evidence Rows">
-            <Database className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
-            <span className="font-semibold text-[#0f172a] dark:text-[#f8fafc]">
+            <Database className="w-3 h-3 text-accent" />
+            <span className="font-semibold text-ink">
               {totalArtifacts.toLocaleString()}
             </span>
           </div>
@@ -448,7 +448,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           <button
             type="button"
             onClick={onOpenConnections}
-            className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0284c7] dark:text-[#38bdf8] shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-accent shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Open Cross-Artifact Entity Connections Graph"
           >
             <Network className="w-3.5 h-3.5 shrink-0" />
@@ -461,7 +461,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             type="button"
             onClick={onExportCsv}
             data-testid="topnav-export-csv-btn"
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Export Active Evidence Table to CSV"
           >
             <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -474,10 +474,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             type="button"
             onClick={onExportHtmlReport}
             data-testid="topnav-export-html-btn"
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink shadow-2xs transition-colors cursor-pointer shrink-0"
             title="Export Standalone HTML Forensic Case Report"
           >
-            <FileCode className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+            <FileCode className="w-3.5 h-3.5 text-accent shrink-0" />
             <span>Export HTML</span>
           </button>
         )}
@@ -486,8 +486,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           onClick={() => onChangeTab(activeTab === 'process' ? 'artifacts' : 'process')}
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border shadow-2xs transition-colors cursor-pointer shrink-0 ${
             activeTab === 'process'
-              ? 'bg-[#0284c7] text-white border-[#0369a1]'
-              : 'bg-white hover:bg-slate-50 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border-[#cbd5e1] dark:border-[#334155]'
+              ? 'bg-btn text-white border-btnh'
+              : 'bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink border-line'
           }`}
           title={isProcessingRunning ? 'Pipeline Running — Click to View Live Execution Logs' : 'View Pipeline Execution Logs'}
         >
@@ -503,7 +503,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
         <button
           onClick={onToggleTheme}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#f1f5f9] hover:bg-slate-200 dark:bg-[#0f172a] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] text-xs font-semibold border border-[#cbd5e1] dark:border-[#334155] shadow-2xs transition-colors cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-app hover:bg-line2 dark:bg-app dark:hover:bg-panel2 text-ink text-xs font-semibold border border-line shadow-2xs transition-colors cursor-pointer shrink-0"
           title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} theme`}
           aria-label={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} theme`}
         >

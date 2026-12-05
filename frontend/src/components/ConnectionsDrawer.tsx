@@ -280,13 +280,13 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
   if (!caseId) {
     return (
       <aside
-        className={`bg-white dark:bg-[#1e293b] border-l border-[#cbd5e1] dark:border-[#334155] flex flex-col items-center justify-center h-full select-none shadow-xl p-6 text-slate-500 gap-3 ${
+        className={`bg-panel border-l border-line flex flex-col items-center justify-center h-full select-none shadow-xl p-6 text-dim gap-3 ${
           isFullScreen ? 'w-full' : 'w-96 shrink-0'
         }`}
       >
         <Network className="w-10 h-10 text-slate-400 mb-1" />
-        <span className="font-bold text-[#0f172a] dark:text-[#f8fafc] text-sm">No Active Case</span>
-        <span className="text-xs text-slate-500 text-center">
+        <span className="font-bold text-ink text-sm">No Active Case</span>
+        <span className="text-xs text-dim text-center">
           Open or process a case to visualize entity connections.
         </span>
       </aside>
@@ -296,29 +296,29 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
   return (
     <aside
       style={{ width: isFullScreen ? undefined : width ? `${width}px` : undefined }}
-      className={`bg-white dark:bg-[#1e293b] border-l border-[#cbd5e1] dark:border-[#334155] flex flex-col h-full select-none shadow-xl ${
+      className={`bg-panel border-l border-line flex flex-col h-full select-none shadow-xl ${
         isFullScreen ? 'w-full' : width ? 'shrink-0' : 'w-96 shrink-0'
       }`}
     >
       {/* Drawer Header */}
-      <div className="h-12 px-3 bg-[#f1f5f9] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+      <div className="h-12 px-3 bg-app border-b border-line flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 overflow-hidden">
-          <div className="p-1.5 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-[#0284c7] dark:text-[#38bdf8]">
+          <div className="p-1.5 rounded bg-panel border border-line text-accent">
             <Network className="w-4 h-4" />
           </div>
           <div className="flex flex-col overflow-hidden">
-            <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1.5 truncate">
+            <span className="font-bold text-xs text-ink flex items-center gap-1.5 truncate">
               WFT Connections
             </span>
             <div className="flex items-center gap-1.5 overflow-hidden">
-              <span className="text-[10px] font-mono text-[#0284c7] dark:text-[#38bdf8] truncate font-semibold">
+              <span className="text-[10px] font-mono text-accent truncate font-semibold">
                 {activeEntity ? activeEntity : 'Cross-Artifact Hub Overview'}
               </span>
               {activeEntity && (
                 <button
                   type="button"
                   onClick={() => onSelectEntity('')}
-                  className="text-[9px] px-1.5 py-0.2 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] text-slate-600 dark:text-slate-300 hover:text-[#0284c7] font-mono shrink-0 cursor-pointer"
+                  className="text-[9px] px-1.5 py-0.2 rounded bg-panel border border-line text-dim dark:text-ink/80 hover:text-accent font-mono shrink-0 cursor-pointer"
                   title="Return to Cross-Artifact Hub Overview"
                 >
                   Hub Overview ✕
@@ -331,7 +331,7 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             onClick={handleFit}
-            className="p-1 rounded bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] border border-[#cbd5e1] dark:border-[#334155] text-slate-700 dark:text-slate-300 text-xs cursor-pointer"
+            className="p-1 rounded bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 border border-line text-ink dark:text-ink/80 text-xs cursor-pointer"
             title="Reset Graph Zoom / Fit"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -340,7 +340,7 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
           {onClose && !isFullScreen && (
             <button
               onClick={onClose}
-              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-[#334155] text-slate-500 hover:text-[#0f172a] dark:hover:text-white cursor-pointer"
+              className="p-1 rounded hover:bg-line2 dark:hover:bg-panel2 text-dim hover:text-ink cursor-pointer"
               title="Close Drawer"
             >
               <X className="w-4 h-4" />
@@ -350,7 +350,7 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
       </div>
 
       {/* Entity Search & Layout Controls */}
-      <div className="p-2 border-b border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] flex items-center gap-2">
+      <div className="p-2 border-b border-line bg-panel flex items-center gap-2">
         <form onSubmit={handleSearchSubmit} className="relative flex-1">
           <Search className="w-3 h-3 absolute left-2 top-2 text-slate-400" />
           <input
@@ -358,14 +358,14 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search entity (EXE, IP, Hash)..."
-            className="w-full bg-[#f8fafc] dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded pl-7 pr-2 py-1 text-xs text-[#0f172a] dark:text-[#f8fafc] placeholder-slate-400 font-mono focus:outline-none focus:border-[#0284c7]"
+            className="w-full bg-inset border border-line rounded pl-7 pr-2 py-1 text-xs text-ink placeholder-slate-400 font-mono focus:outline-none focus:border-accent"
           />
         </form>
 
         <select
           value={layoutName}
           onChange={(e) => setLayoutName(e.target.value as any)}
-          className="bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] rounded px-2 py-1 text-xs font-mono focus:outline-none cursor-pointer"
+          className="bg-white dark:bg-app border border-line text-ink rounded px-2 py-1 text-xs font-mono focus:outline-none cursor-pointer"
           title="Graph Layout Algorithm"
         >
           <option value="concentric">Concentric</option>
@@ -377,8 +377,8 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
 
       {/* Top 50 Quick Selection Carousel (when in overview mode) */}
       {!activeEntity && data?.top_entities && data.top_entities.length > 0 && (
-        <div className="p-2 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc] dark:bg-[#0f172a]">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
+        <div className="p-2 border-b border-line bg-inset">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-dim dark:text-dim block mb-1">
             Top Connected Forensic Hubs:
           </span>
           <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
@@ -386,10 +386,10 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
               <button
                 key={te.entity_value}
                 onClick={() => onSelectEntity(te.entity_value)}
-                className="text-[10px] font-mono px-2 py-0.5 rounded bg-white hover:bg-slate-50 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#cbd5e1] dark:border-[#334155] flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
+                className="text-[10px] font-mono px-2 py-0.5 rounded bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
               >
                 <span>{te.entity_value}</span>
-                <span className="text-[#0284c7] dark:text-[#38bdf8] font-bold">({te.artifact_count})</span>
+                <span className="text-accent font-bold">({te.artifact_count})</span>
               </button>
             ))}
           </div>
@@ -397,17 +397,17 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
       )}
 
       {/* Main Cytoscape Graph Canvas Area */}
-      <div className={`relative bg-slate-50 dark:bg-[#0f172a] flex-1 overflow-hidden ${isFullScreen ? 'min-h-[400px]' : 'min-h-[260px]'}`}>
+      <div className={`relative bg-panel2 dark:bg-app flex-1 overflow-hidden ${isFullScreen ? 'min-h-[400px]' : 'min-h-[260px]'}`}>
         {isLoading && (
-          <div className="absolute inset-0 bg-white/70 dark:bg-[#0f172a]/70 z-20 flex items-center justify-center">
-            <RefreshCw className="w-5 h-5 text-[#0284c7] dark:text-[#38bdf8] animate-spin" />
+          <div className="absolute inset-0 bg-white/70 dark:bg-app/70 z-20 flex items-center justify-center">
+            <RefreshCw className="w-5 h-5 text-accent animate-spin" />
           </div>
         )}
 
         {error ? (
           <div className="p-4 text-center text-[#991b1b] dark:text-red-400 text-xs font-mono">{error}</div>
         ) : !data || data.nodes.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-xs italic gap-2 p-4 text-center">
+          <div className="h-full flex flex-col items-center justify-center text-dim text-xs italic gap-2 p-4 text-center">
             <Network className="w-8 h-8 text-slate-400" />
             <span>No connections recorded for entity '{activeEntity}'.</span>
             <span className="text-[10px] text-slate-400">
@@ -417,7 +417,7 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectEntity('')}
-                className="mt-1 not-italic px-2.5 py-1 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-semibold cursor-pointer"
+                className="mt-1 not-italic px-2.5 py-1 rounded bg-btn hover:bg-btnh text-white text-[11px] font-semibold cursor-pointer"
               >
                 Return to Hub Overview
               </button>
@@ -429,25 +429,25 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
       </div>
 
       {/* Linked Evidentiary Records Section (Occurrences) */}
-      <div className={`border-t border-[#cbd5e1] dark:border-[#334155] bg-white dark:bg-[#1e293b] flex flex-col ${isFullScreen ? 'h-64' : 'h-52'}`}>
-        <div className="px-3 py-1.5 border-b border-[#cbd5e1] dark:border-[#334155] bg-[#f1f5f9] dark:bg-[#0f172a] flex items-center justify-between text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-[#0f172a] dark:text-[#f8fafc]">
-            <Layers className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#38bdf8]" />
+      <div className={`border-t border-line bg-panel flex flex-col ${isFullScreen ? 'h-64' : 'h-52'}`}>
+        <div className="px-3 py-1.5 border-b border-line bg-app flex items-center justify-between text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-ink">
+            <Layers className="w-3.5 h-3.5 text-accent" />
             <span>Correlated Occurrences ({displayedOccurrences.length})</span>
           </div>
           {selectedNodeId && (
             <button
               onClick={() => setSelectedNodeId(null)}
-              className="text-[10px] text-[#0284c7] dark:text-[#38bdf8] hover:underline font-mono cursor-pointer font-semibold"
+              className="text-[10px] text-accent hover:underline font-mono cursor-pointer font-semibold"
             >
               Reset filter
             </button>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs font-mono select-text bg-[#f8fafc] dark:bg-[#0f172a]">
+        <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs font-mono select-text bg-inset">
           {displayedOccurrences.length === 0 ? (
-            <div className="text-slate-500 text-center py-4 italic text-[11px]">
+            <div className="text-dim text-center py-4 italic text-[11px]">
               No individual occurrences matched.
             </div>
           ) : (
@@ -455,20 +455,20 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
               <div
                 key={occ.connection_id}
                 onClick={() => onNavigateToSource?.(occ.source_table, occ.source_row_id, occ.entity_value)}
-                className={`p-2 rounded bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] hover:border-[#0284c7] flex flex-col gap-0.5 shadow-2xs transition-colors ${
+                className={`p-2 rounded bg-panel border border-line hover:border-accent flex flex-col gap-0.5 shadow-2xs transition-colors ${
                   onNavigateToSource ? 'cursor-pointer' : ''
                 }`}
               >
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-semibold text-[#0284c7] dark:text-[#38bdf8]">{occ.artifact_name}</span>
-                  <span className="text-slate-500">
+                  <span className="font-semibold text-accent">{occ.artifact_name}</span>
+                  <span className="text-dim">
                     {occ.timestamp_utc ? occ.timestamp_utc.replace('T', ' ').slice(0, 19) : 'No Timestamp'}
                   </span>
                 </div>
-                <div className="text-[#0f172a] dark:text-[#f8fafc] text-[11px] truncate">
+                <div className="text-ink text-[11px] truncate">
                   {occ.context_label || occ.entity_value}
                 </div>
-                <div className="text-[9px] text-slate-500 flex items-center gap-2">
+                <div className="text-[9px] text-dim flex items-center gap-2">
                   <span>Table: {occ.source_table}</span>
                   <span>Row: #{occ.source_row_id}</span>
                 </div>

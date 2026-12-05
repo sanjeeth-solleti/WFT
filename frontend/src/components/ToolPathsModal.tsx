@@ -232,25 +232,25 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 select-none">
-      <div className="bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded-lg shadow-2xl w-full max-w-3xl flex flex-col max-h-[92vh] overflow-hidden font-sans">
+      <div className="bg-panel border border-line rounded-lg shadow-2xl w-full max-w-3xl flex flex-col max-h-[92vh] overflow-hidden font-sans">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-[#f8fafc] dark:bg-[#0f172a] border-b border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+        <div className="px-5 py-3.5 bg-inset border-b border-line flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="p-1.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#0284c7] dark:text-[#38bdf8] border border-blue-200 dark:border-blue-800">
+            <div className="p-1.5 rounded bg-blue-100 dark:bg-blue-950/60 text-accent border border-blue-200 dark:border-blue-800">
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc]">
+              <h2 className="font-bold text-sm text-ink">
                 External Tool Paths & Environment Manager
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-dim dark:text-dim">
                 Configure master directories & individual 3-tier executable overrides in <span className="font-mono font-semibold">.env</span>
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1 rounded text-slate-400 hover:text-dim dark:hover:text-ink hover:bg-inset dark:hover:bg-panel transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -268,7 +268,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                 <h4 className="text-xs font-bold text-blue-950 dark:text-blue-200">
                   Automated Toolchain Discovery & Setup
                 </h4>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                <p className="text-[11px] text-dim dark:text-dim">
                   Scans system, downloads missing binaries to <span className="font-mono font-semibold">.\tools\</span>, and populates <span className="font-mono font-semibold">.env</span>.
                 </p>
               </div>
@@ -277,7 +277,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
               type="button"
               onClick={handleRunAutoSetup}
               disabled={isRunningAutoSetup || isLoading}
-              className="px-3.5 py-1.5 rounded-md bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold border border-[#0369a1] flex items-center gap-1.5 shadow-2xs cursor-pointer shrink-0 disabled:opacity-50 transition-colors"
+              className="px-3.5 py-1.5 rounded-md bg-btn hover:bg-btnh text-white text-xs font-semibold border border-btnh flex items-center gap-1.5 shadow-2xs cursor-pointer shrink-0 disabled:opacity-50 transition-colors"
             >
               {isRunningAutoSetup ? (
                 <>
@@ -321,8 +321,8 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>Tool paths successfully saved and environment reloaded!</span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] font-mono bg-white/70 dark:bg-[#0f172a]/70 px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800/60 select-all">
-                <span className="text-slate-500 dark:text-slate-400 font-sans font-semibold">Persisted to:</span>
+              <div className="flex items-center gap-2 text-[11px] font-mono bg-white/70 dark:bg-app/70 px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800/60 select-all">
+                <span className="text-dim dark:text-dim font-sans font-semibold">Persisted to:</span>
                 <span className="font-bold text-emerald-900 dark:text-emerald-200">{savedEnvPath || '.env'}</span>
               </div>
             </div>
@@ -330,15 +330,15 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
 
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 text-slate-400 gap-2">
-              <RefreshCw className="w-6 h-6 animate-spin text-[#0284c7]" />
+              <RefreshCw className="w-6 h-6 animate-spin text-accent" />
               <span className="text-xs font-mono">Scanning and inspecting tool paths...</span>
             </div>
           ) : (
             <div className="space-y-4">
               {/* Main Tools Section */}
               <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
-                  <Cpu className="w-3.5 h-3.5 text-slate-500" />
+                <div className="flex items-center gap-2 text-xs font-bold text-ink dark:text-ink/80">
+                  <Cpu className="w-3.5 h-3.5 text-dim" />
                   <span>Primary Forensic Engines & Master Folders</span>
                 </div>
 
@@ -350,11 +350,11 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                   return (
                     <div
                       key={key}
-                      className="p-3.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-[#f8fafc]/50 dark:bg-[#0f172a]/40 space-y-2 hover:border-slate-400 dark:hover:border-slate-500 transition-colors"
+                      className="p-3.5 rounded border border-line bg-panel2/50 dark:bg-app/40 space-y-2 hover:border-slate-400 dark:hover:border-slate-500 transition-colors"
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">
+                          <span className="font-bold text-xs text-ink">
                             {info.name}
                           </span>
                           <span
@@ -369,12 +369,12 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                             {info.status}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        <span className="text-[11px] font-mono text-dim dark:text-dim">
                           {info.env_var || key}
                         </span>
                       </div>
 
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+                      <p className="text-[11px] text-dim dark:text-dim leading-tight">
                         {info.description}
                       </p>
 
@@ -384,15 +384,15 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                           value={formData[key] ?? ''}
                           onChange={(e) => handleInputChange(key, e.target.value)}
                           placeholder={info.resolved_path || info.configured_path || `Path to ${info.name}`}
-                          className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1e293b] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                          className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-panel border border-line rounded focus:outline-none focus:border-accent text-ink"
                         />
                         <button
                           type="button"
                           onClick={() => handleBrowse(key, isExecutable)}
-                          className="px-2.5 py-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1.5 cursor-pointer shrink-0"
+                          className="px-2.5 py-1.5 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink flex items-center gap-1.5 cursor-pointer shrink-0"
                           title={isExecutable ? 'Browse for executable...' : 'Browse for folder...'}
                         >
-                          <FolderOpen className="w-3.5 h-3.5 text-slate-500" />
+                          <FolderOpen className="w-3.5 h-3.5 text-dim" />
                           <span>Browse...</span>
                         </button>
                       </div>
@@ -402,29 +402,29 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
               </div>
 
               {/* Expandable/Collapsible Section: Individual EZ Tool Overrides */}
-              <div className="border border-[#cbd5e1] dark:border-[#334155] rounded-lg overflow-hidden bg-white dark:bg-[#1e293b]/60">
+              <div className="border border-line rounded-lg overflow-hidden bg-panel/60">
                 <button
                   type="button"
                   onClick={() => setIsEzOverridesExpanded((prev) => !prev)}
-                  className="w-full px-4 py-3 bg-[#f1f5f9] dark:bg-[#0f172a] hover:bg-[#e2e8f0] dark:hover:bg-[#1e293b] transition-colors flex items-center justify-between cursor-pointer text-left border-b border-transparent data-[expanded=true]:border-[#cbd5e1] dark:data-[expanded=true]:border-[#334155]"
+                  className="w-full px-4 py-3 bg-app hover:bg-line2 dark:hover:bg-panel transition-colors flex items-center justify-between cursor-pointer text-left border-b border-transparent data-[expanded=true]:border-line dark:data-[expanded=true]:border-[#334155]"
                   data-expanded={isEzOverridesExpanded}
                 >
                   <div className="flex items-center gap-2.5">
                     {isEzOverridesExpanded ? (
-                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                      <ChevronDown className="w-4 h-4 text-dim" />
                     ) : (
-                      <ChevronRight className="w-4 h-4 text-slate-500" />
+                      <ChevronRight className="w-4 h-4 text-dim" />
                     )}
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">
+                        <span className="font-bold text-xs text-ink">
                           Individual EZ Tool Overrides (For Custom / Standalone Installs)
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800">
                           {foundIndividualCount}/{individualEzKeys.length} FOUND
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-dim dark:text-dim mt-0.5">
                         Optionally specify standalone binary paths. 3-tier priority: individual .env override &gt; master directory search &gt; system PATH.
                       </p>
                     </div>
@@ -435,7 +435,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                 </button>
 
                 {isEzOverridesExpanded && (
-                  <div className="p-4 space-y-3 bg-[#f8fafc]/30 dark:bg-[#0f172a]/20 max-h-[380px] overflow-y-auto">
+                  <div className="p-4 space-y-3 bg-panel2/30 dark:bg-app/20 max-h-[380px] overflow-y-auto">
                     {individualEzKeys.length === 0 ? (
                       <p className="text-xs text-slate-400 italic">No individual EZ tool definitions loaded.</p>
                     ) : (
@@ -447,11 +447,11 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                         return (
                           <div
                             key={k}
-                            className="p-3 rounded border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#1e293b] space-y-1.5 shadow-2xs"
+                            className="p-3 rounded border border-line2 dark:border-line/80 bg-panel space-y-1.5 shadow-2xs"
                           >
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <span className="font-bold text-xs text-[#0f172a] dark:text-[#f8fafc]">
+                                <span className="font-bold text-xs text-ink">
                                   {item.name}
                                 </span>
                                 <span
@@ -469,7 +469,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                               </span>
                             </div>
 
-                            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                            <p className="text-[10px] text-dim dark:text-dim leading-tight">
                               {item.description}
                             </p>
 
@@ -479,15 +479,15 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
                                 value={formData[k] ?? ''}
                                 onChange={(e) => handleInputChange(k, e.target.value)}
                                 placeholder={item.resolved_path || item.configured_path || `Path to ${item.binary || 'executable'}`}
-                                className="flex-1 px-2 py-1 text-xs font-mono bg-white dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#334155] rounded focus:outline-none focus:border-[#0284c7] text-[#0f172a] dark:text-[#f8fafc]"
+                                className="flex-1 px-2 py-1 text-xs font-mono bg-white dark:bg-app border border-line rounded focus:outline-none focus:border-accent text-ink"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleBrowse(k, true)}
-                                className="px-2 py-1 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1 cursor-pointer shrink-0"
+                                className="px-2 py-1 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink flex items-center gap-1 cursor-pointer shrink-0"
                                 title="Browse for executable file..."
                               >
-                                <FolderOpen className="w-3 h-3 text-slate-500" />
+                                <FolderOpen className="w-3 h-3 text-dim" />
                                 <span>Browse...</span>
                               </button>
                             </div>
@@ -503,14 +503,14 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
         </form>
 
         {/* Footer */}
-        <div className="px-5 py-3 bg-[#f8fafc] dark:bg-[#0f172a] border-t border-[#cbd5e1] dark:border-[#334155] flex items-center justify-between shrink-0">
+        <div className="px-5 py-3 bg-inset border-t border-line flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => fetchPaths(true)}
             disabled={isLoading || isRunningAutoSetup}
-            className="px-3 py-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="px-3 py-1.5 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink dark:text-ink/80 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#0284c7]' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} />
             <span>Re-scan Tools</span>
           </button>
 
@@ -518,7 +518,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded border border-[#cbd5e1] dark:border-[#334155] bg-white hover:bg-slate-100 dark:bg-[#1e293b] dark:hover:bg-[#334155] text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+              className="px-4 py-1.5 rounded border border-line bg-white hover:bg-inset dark:bg-panel dark:hover:bg-panel2 text-xs font-semibold text-ink dark:text-ink/80 cursor-pointer"
             >
               Close
             </button>
@@ -526,7 +526,7 @@ export const ToolPathsModal: React.FC<ToolPathsModalProps> = ({
               type="button"
               onClick={() => handleSave()}
               disabled={isSaving || isRunningAutoSetup}
-              className="px-4 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold border border-[#0369a1] flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              className="px-4 py-1.5 rounded bg-btn hover:bg-btnh text-white text-xs font-semibold border border-btnh flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               <span>{isSaving ? 'Saving...' : 'Save & Reload Environment'}</span>

@@ -31,13 +31,13 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
           isCol
             ? `w-1.5 hover:w-2 cursor-col-resize ${
                 isDragging
-                  ? 'w-2 bg-[#0284c7] dark:bg-[#38bdf8]'
-                  : 'bg-[#cbd5e1] hover:bg-[#0284c7] dark:bg-[#334155] dark:hover:bg-[#38bdf8]'
+                  ? 'w-2 bg-btn dark:bg-accent'
+                  : 'bg-line hover:bg-btn dark:bg-panel2 dark:hover:bg-accent'
               }`
             : `h-1.5 hover:h-2 cursor-row-resize ${
                 isDragging
-                  ? 'h-2 bg-[#0284c7] dark:bg-[#38bdf8]'
-                  : 'bg-[#cbd5e1] hover:bg-[#0284c7] dark:bg-[#334155] dark:hover:bg-[#38bdf8]'
+                  ? 'h-2 bg-btn dark:bg-accent'
+                  : 'bg-line hover:bg-btn dark:bg-panel2 dark:hover:bg-accent'
               }`
         } ${className}`}
         title={title || `Drag to resize pane (${onDoubleClick ? 'double-click to reset' : ''})`}

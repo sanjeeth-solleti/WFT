@@ -804,7 +804,10 @@ def test_persist_case_intake_metadata_double_call_2col_and_3col_schemas(isolated
 # ---------------------------------------------------------------------------
 def test_r2_spa_path_traversal_and_encoded_backslash_confinement(client, tmp_path, monkeypatch):
     """SCOPE.md §8: serve_frontend_spa blocks %5c, %2e%2e, .., colons, and NUL with HTTP 403."""
-    import httpx
+    try:
+        import httpx2 as httpx  # starlette.testclient is built on httpx2
+    except ImportError:
+        import httpx
     import io
     import json
     import zipfile
@@ -1243,7 +1246,10 @@ def test_r3_spa_double_slash_vss_wrapper_dashboard_labels_sql_lexer_and_tx_batch
     5. Single-transaction batching + ROLLBACK atomicity in _persist_case_intake_metadata_and_keywords.
     6. Exact scalar bool/numeric column_filters (4624 != 46240) + /export/folder and /keywords/hits route aliases.
     """
-    import httpx
+    try:
+        import httpx2 as httpx  # starlette.testclient is built on httpx2
+    except ImportError:
+        import httpx
     import io
     import json
     import zipfile
