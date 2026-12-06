@@ -217,20 +217,21 @@ def test_32_thread_defaults_and_suppress_duplicate_200_log_filter() -> None:
 def test_ui_includes_event_logs_in_artifacts_and_exposes_bulk_extractor_tab() -> None:
     """
     Requirement 2, 3 & 5:
-    - TopNavBar Forensic Views dropdown includes 'bulkextractor' ('Bulk Extractor').
+    - IconRail (top-of-window forensic view switcher, rendered via TopNavBar) includes
+      'bulkextractor' ('Bulk Extractor').
     - SidebarTree includes 'EVENT LOGS' in CANONICAL_WFT_CATEGORIES (raw_evtx / view_evtx_* feed the
       subview dedup predicate and the sidebar badge), while parsed_bulk_extractor_* stays excluded
       because Bulk Extractor has a dedicated tab in the Forensic Views dropdown.
     - ProcessWizard navigates to Artifacts when starting processing from the Processing tab.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    topnav_src = (repo_root / "frontend" / "src" / "components" / "TopNavBar.tsx").read_text(encoding="utf-8")
+    rail_src = (repo_root / "frontend" / "src" / "components" / "IconRail.tsx").read_text(encoding="utf-8")
     sidebar_src = (repo_root / "frontend" / "src" / "components" / "SidebarTree.tsx").read_text(encoding="utf-8")
     app_src = (repo_root / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
     wizard_src = (repo_root / "frontend" / "src" / "components" / "ProcessWizard.tsx").read_text(encoding="utf-8")
 
-    assert "id: 'bulkextractor'" in topnav_src
-    assert "label: 'Bulk Extractor'" in topnav_src
+    assert "id: 'bulkextractor'" in rail_src
+    assert "label: 'Bulk Extractor'" in rail_src
     assert "<BulkExtractorWorkbench" in app_src
     assert "'EVENT LOGS'" in sidebar_src
     assert "normalizeWftCategory(a.category) !== 'EVENT LOGS'" not in sidebar_src

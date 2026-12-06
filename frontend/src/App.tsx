@@ -653,6 +653,9 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-app text-ink overflow-hidden font-sans">
+      {isProcessingRunning && (
+        <div className="wft-procbar" aria-hidden="true" data-testid="global-processing-bar" />
+      )}
       <div className="order-1 shrink-0">
         <TopNavBar
           cases={cases}

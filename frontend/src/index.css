@@ -390,6 +390,78 @@ tbody td {
   opacity: 1;
 }
 
+/* === WFT GLOBAL PROCESSING BAR (indeterminate) === */
+.wft-procbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 90;
+  overflow: hidden;
+  pointer-events: none;
+}
+.wft-procbar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, rgb(var(--c-accent)), #a5b4fc, transparent);
+  border-radius: 999px;
+  animation: wft-procbar-slide 1.3s ease-in-out infinite;
+}
+@keyframes wft-procbar-slide {
+  0% { left: -35%; }
+  100% { left: 105%; }
+}
+
+/* === WFT PIPELINE PROCESS BAR (Execution Monitor) === */
+.procbar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(var(--c-inset));
+  border: 1px solid rgb(var(--c-line));
+  overflow: hidden;
+  position: relative;
+}
+.procbar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgb(var(--c-accent)), #a5b4fc);
+  transition: width 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+  min-width: 2px;
+  position: relative;
+  overflow: hidden;
+}
+.procbar-fill.is-success {
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+}
+.procbar-fill.is-failed {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+.procbar-fill.is-running::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: procbar-shimmer 1.6s linear infinite;
+}
+@keyframes procbar-shimmer {
+  0% { background-position: -60% 0; }
+  100% { background-position: 160% 0; }
+}
+.procbar-notch {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 1px;
+  background: rgb(var(--c-line));
+  z-index: 2;
+}
+
 /* === WFT RESIZABLE PANES === */
 .wft-splitter-v {
   width: 5px;
