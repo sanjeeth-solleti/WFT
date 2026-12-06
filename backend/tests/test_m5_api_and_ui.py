@@ -734,14 +734,34 @@ def ui_page(pw_browser: Browser):
     context.close()
 
 
+_RAIL_LABEL_TO_TAB = {
+    "Dashboard": "dashboard",
+    "Artifacts": "artifacts",
+    "Timeline": "timeline",
+    "Event Logs": "eventlogs",
+    "File System": "filesystem",
+    "Registry": "regripper",
+    "RegRipper": "regripper",
+    "Bulk Extractor": "bulkextractor",
+    "Malware & Stinger": "malware",
+    "Malware": "malware",
+}
+
+
+def _parse_count_text(text: str) -> int:
+    """Parse a count shown as '12,345', '123.4k' or '1.2M' into an int."""
+    t = text.strip().replace(",", "")
+    if t.endswith("k"):
+        return int(float(t[:-1]) * 1000)
+    if t.endswith("M"):
+        return int(float(t[:-1]) * 1_000_000)
+    return int(float(t))
+
+
 def _switch_forensic_view(page: Page, view_label: str) -> None:
-    """Open TopNavBar's FORENSIC VIEWS selector and switch to `view_label`."""
-    trigger = page.locator("button[title='Select Active Forensic View']")
-    trigger.click()
-    dropdown_item = page.locator("div", has_text="FORENSIC VIEWS").locator("..").locator(
-        "button", has_text=view_label
-    ).first
-    dropdown_item.click()
+    """Click the left IconRail button for `view_label` (redesigned navigation)."""
+    tab_id = _RAIL_LABEL_TO_TAB[view_label]
+    page.locator(f"[data-testid='rail-nav-{tab_id}']").click()
 
 
 def test_index_html_clean_shell_and_spa_mount(m5_server: Dict[str, Any]) -> None:
@@ -976,22 +996,20 @@ def test_dashboard_cards_entity_drawer_html_report_and_sidebar_reconciliation(
     assert page.get_by_test_id("topnav-export-html-btn").is_visible()
     assert page.get_by_test_id("topnav-export-csv-btn").is_visible()
 
-    # 4. Switch to Artifacts view and verify SidebarTree `ALL EVIDENCE` count == TopNav `Artifacts` count
+    # 4. Switch to Artifacts view and verify SidebarTree `ALL EVIDENCE` count == rail `Artifacts` count
     _switch_forensic_view(page, "Artifacts")
-    topnav_badge_text = (
-        page.locator("button[title='Select Active Forensic View']")
+    rail_badge_text = (
+        page.locator("[data-testid='rail-nav-artifacts']")
         .locator("span.font-mono")
         .first.inner_text()
-        .replace(",", "")
-        .strip()
     )
     all_evidence_btn = page.locator("button", has_text="ALL EVIDENCE").first
     all_evidence_btn.wait_for(state="visible", timeout=10000)
     sidebar_badge_text = (
         all_evidence_btn.locator("span.font-mono").last.inner_text().replace(",", "").strip()
     )
-    assert int(sidebar_badge_text) == int(topnav_badge_text)
-    assert int(sidebar_badge_text) > 0
+    assert _parse_count_text(sidebar_badge_text) == _parse_count_text(rail_badge_text)
+    assert _parse_count_text(sidebar_badge_text) > 0
 
     assert page_errors == []
     assert duplicate_key_errors == []
@@ -1375,39 +1393,38 @@ def test_challenger2_subview_dedup_malware_badge_zindex_and_source_row_id_bookma
     dash_total = int(dash_total_el.inner_text().replace(",", "").strip())
     assert dash_total > 0
 
-    # Open FORENSIC VIEWS dropdown -> check TopNav `Artifacts` badge AND `Malware & Stinger` badge == 2
-    trigger = page.locator("button[title='Select Active Forensic View']")
-    trigger.click()
-    views_menu = page.locator("div", has_text="FORENSIC VIEWS").locator("..")
-    malware_menu_btn = views_menu.locator("button", has_text="Malware & Stinger").first
-    malware_badge = int(
-        malware_menu_btn.locator("span.font-mono").last.inner_text().replace(",", "").strip()
+    # Read IconRail badges -> `Artifacts` total AND `Malware` badge == 2
+    rail_malware_badge = _parse_count_text(
+        page.locator("[data-testid='rail-nav-malware']")
+        .locator("span.font-mono")
+        .first.inner_text()
     )
-    assert malware_badge == 2, f"Expected Malware & Stinger badge == 2 (1 Stinger + 1 YARA), got {malware_badge}"
+    assert rail_malware_badge == 2, f"Expected Malware rail badge == 2 (1 Stinger + 1 YARA), got {rail_malware_badge}"
 
-    artifacts_menu_btn = views_menu.locator("button", has_text="Artifacts").first
-    topnav_artifacts_total = int(
-        artifacts_menu_btn.locator("span.font-mono").last.inner_text().replace(",", "").strip()
+    rail_artifacts_total = _parse_count_text(
+        page.locator("[data-testid='rail-nav-artifacts']")
+        .locator("span.font-mono")
+        .first.inner_text()
     )
-    artifacts_menu_btn.click()
+    _switch_forensic_view(page, "Artifacts")
 
-    # Check SidebarTree `ALL EVIDENCE` == TopNav `Artifacts` == CaseDashboard `Total Evidence Rows`
+    # Check SidebarTree `ALL EVIDENCE` == rail `Artifacts` == CaseDashboard `Total Evidence Rows`
     all_evidence_btn = page.locator("button", has_text="ALL EVIDENCE").first
     all_evidence_btn.wait_for(state="visible", timeout=10000)
     sidebar_all_total = int(
         all_evidence_btn.locator("span.font-mono").last.inner_text().replace(",", "").strip()
     )
-    assert sidebar_all_total == topnav_artifacts_total == dash_total
+    assert sidebar_all_total == rail_artifacts_total == dash_total
 
     # Check SidebarTree `EVENT LOGS` category badge == 3 while `view_evtx_logons` leaf (2) is visible & clickable!
-    evtx_cat_btn = page.locator("aside button", has_text="EVENT LOGS").first
+    evtx_cat_btn = page.locator("[data-testid='sidebar-tree'] button", has_text="EVENT LOGS").first
     evtx_cat_btn.wait_for(state="visible", timeout=10000)
     evtx_cat_count = int(
         evtx_cat_btn.locator("span.font-mono").last.inner_text().replace(",", "").strip()
     )
     assert evtx_cat_count == 3, f"Expected deduplicated EVENT LOGS badge == 3, got {evtx_cat_count}"
 
-    logons_leaf_btn = page.locator("aside button[title*='view_evtx_logons']").first
+    logons_leaf_btn = page.locator("[data-testid='sidebar-tree'] button[title*='view_evtx_logons']").first
     if not logons_leaf_btn.is_visible():
         evtx_cat_btn.click()
     logons_leaf_btn.wait_for(state="visible", timeout=5000)
@@ -1445,9 +1462,9 @@ def test_challenger2_subview_dedup_malware_badge_zindex_and_source_row_id_bookma
 
     # Switch to `Artifacts` -> `MALWARE & YARA` -> `YARA Rule Hits` (`artifact_yara_hits`) with `Bookmarked Rows Only` ON!
     _switch_forensic_view(page, "Artifacts")
-    mal_cat = page.locator("aside button", has_text="MALWARE & YARA").first
+    mal_cat = page.locator("[data-testid='sidebar-tree'] button", has_text="MALWARE & YARA").first
     mal_cat.wait_for(state="visible", timeout=10000)
-    yara_leaf = page.locator("aside button[title*='artifact_yara_hits']").first
+    yara_leaf = page.locator("[data-testid='sidebar-tree'] button[title*='artifact_yara_hits']").first
     if not yara_leaf.is_visible():
         mal_cat.click()
     yara_leaf.wait_for(state="visible", timeout=5000)
@@ -1554,7 +1571,7 @@ def test_single_examine_button_disabled_until_complete_persisted_details_and_the
     # 3. Close modal, go to Artifacts, then click Logs -> verify details did NOT reset to default!
     page.locator("button[title='Close Wizard']").click()
     page.wait_for_timeout(200)
-    page.locator("button[title*='Execution Logs']").click()
+    page.locator("header button[title*='Execution Logs']").click()
     page.get_by_test_id("processing-case-name").wait_for(state="visible", timeout=5000)
 
     assert page.get_by_test_id("processing-case-name").inner_text().strip() == custom_case
@@ -1573,10 +1590,10 @@ def test_single_examine_button_disabled_until_complete_persisted_details_and_the
 
     # 3b. Reload browser mid-processing -> verify sessionStorage restores RUNNING case & keeps Examine Artifacts disabled
     page.reload(wait_until="networkidle")
-    assert page.locator("button[title*='Pipeline Running']").count() == 1, (
+    assert page.locator("header button[title*='Pipeline Running']").count() == 1, (
         "Logs button should indicate pipeline is still RUNNING after browser reload"
     )
-    page.locator("button[title*='Execution Logs']").click()
+    page.locator("header button[title*='Execution Logs']").click()
     page.get_by_test_id("processing-case-name").wait_for(state="visible", timeout=5000)
     assert page.get_by_test_id("processing-case-name").inner_text().strip() == custom_case
     assert page.get_by_test_id("examine-artifacts-btn").is_disabled(), (
@@ -1590,7 +1607,7 @@ def test_single_examine_button_disabled_until_complete_persisted_details_and_the
         "() => { const b = document.querySelector('[data-testid=\"examine-artifacts-btn\"]'); return b && !b.disabled; }",
         timeout=8000,
     )
-    assert page.locator("button[title*='Pipeline Running']").count() == 0, (
+    assert page.locator("header button[title*='Pipeline Running']").count() == 0, (
         "Running indicator on Logs button must clear once processing completes"
     )
     examine_btn_tab = page.get_by_test_id("examine-artifacts-btn")
@@ -1599,7 +1616,7 @@ def test_single_examine_button_disabled_until_complete_persisted_details_and_the
     assert page.get_by_test_id("processing-case-name").count() == 0
 
     # 4b. Open Logs again -> verify it switches cleanly to the seeded case's real metadata case_name (not stuck on Custom_DFIR_Case_2026)
-    page.locator("button[title*='Execution Logs']").click()
+    page.locator("header button[title*='Execution Logs']").click()
     page.get_by_test_id("processing-case-name").wait_for(state="visible", timeout=5000)
     page.wait_for_function(
         "(expected) => { const el = document.querySelector('[data-testid=\"processing-case-name\"]'); return el && el.textContent && el.textContent.trim() === expected; }",

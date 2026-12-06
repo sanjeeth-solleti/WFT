@@ -246,7 +246,7 @@ def show_native_error_dialog(
         root.title(title)
         root.geometry("820x600")
         root.minsize(650, 450)
-        root.configure(bg="#0f172a")
+        root.configure(bg="#0d0f16")
 
         root.update_idletasks()
         screen_w = root.winfo_screenwidth()
@@ -288,7 +288,7 @@ def show_native_error_dialog(
         )
         det_lbl.pack(fill="x", pady=(5, 0))
 
-        body = tk.Frame(root, bg="#0f172a", padx=20, pady=12)
+        body = tk.Frame(root, bg="#0d0f16", padx=20, pady=12)
         body.pack(fill="both", expand=True)
 
         log_hdr = tk.Label(
@@ -296,7 +296,7 @@ def show_native_error_dialog(
             text="Diagnostic Logs (logs/wft_runtime.log):",
             font=("Segoe UI", 9, "bold"),
             fg="#cbd5e1",
-            bg="#0f172a",
+            bg="#0d0f16",
             anchor="w",
         )
         log_hdr.pack(fill="x", pady=(0, 6))
@@ -317,7 +317,7 @@ def show_native_error_dialog(
         txt_box.insert("1.0", log_snippet if log_snippet.strip() else "(No logs recorded yet)")
         txt_box.configure(state="disabled")
 
-        footer = tk.Frame(root, bg="#0f172a", padx=20, pady=16)
+        footer = tk.Frame(root, bg="#0d0f16", padx=20, pady=16)
         footer.pack(fill="x", side="bottom")
 
         def copy_to_clipboard():
@@ -950,13 +950,17 @@ def run_native_qt_window(url: str) -> int:
         win.setMinimumSize(1024, 680)
 
         view = QWebEngineView(win)
-        view.page().setBackgroundColor(QColor("#0f172a"))
+        view.page().setBackgroundColor(QColor("#0d0f16"))
         settings = view.settings()
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
 
         profile = QWebEngineProfile.defaultProfile()
+        try:
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+        except Exception:
+            pass
 
         def _on_download_requested(download):
             try:

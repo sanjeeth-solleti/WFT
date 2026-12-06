@@ -6,75 +6,75 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   WFT Design Tokens — Classic AXIOM-style forensic workstation
-   Every color in the app derives from these semantic variables. The `.dark`
-   class on <html> flips the palette; components reference tokens via
-   Tailwind (bg-panel, border-line, text-accent, ...) so light and dark
-   always stay in sync.
+   WFT Design Tokens — "Graphite Console" identity
+   Deep graphite surfaces + indigo accent. Distinct from the legacy sky-blue
+   flat UI: cooler dark canvas, layered panels, indigo interactive elements.
+   The `.dark` class on <html> flips the palette; components reference tokens
+   via Tailwind (bg-panel, border-line, text-accent, ...).
    ========================================================================== */
 :root {
   color-scheme: light;
 
   /* Surfaces */
-  --c-app: 241 245 249;      /* page background          #f1f5f9 */
+  --c-app: 240 241 246;      /* page background          #f0f1f6 */
   --c-panel: 255 255 255;    /* chrome / cards           #ffffff */
-  --c-panel2: 248 250 252;   /* raised / hover fill      #f8fafc */
-  --c-inset: 241 245 249;    /* sunken strips            #f1f5f9 */
+  --c-panel2: 246 247 251;   /* raised / hover fill      #f6f7fb */
+  --c-inset: 237 239 245;    /* sunken strips / inputs   #edeff5 */
 
   /* Lines */
-  --c-line: 203 213 225;     /* primary border           #cbd5e1 */
-  --c-line2: 226 232 240;    /* soft border              #e2e8f0 */
+  --c-line: 220 224 236;     /* primary border           #dce0ec */
+  --c-line2: 232 235 243;    /* soft border              #e8ebf3 */
 
   /* Text */
-  --c-ink: 15 23 42;         /* primary text             #0f172a */
-  --c-dim: 71 85 105;        /* muted text               #475569 */
+  --c-ink: 24 28 40;         /* primary text             #181c28 */
+  --c-dim: 100 108 128;      /* muted text               #646c80 */
 
-  /* Accent (WFT blue) */
-  --c-accent: 2 132 199;     /* accent text/icons        #0284c7 */
-  --c-btn: 2 132 199;        /* solid button fill        #0284c7 */
-  --c-btnh: 3 105 161;       /* solid button hover       #0369a1 */
+  /* Accent (indigo) */
+  --c-accent: 79 70 229;     /* accent text/icons        #4f46e5 */
+  --c-btn: 79 70 229;        /* solid button fill        #4f46e5 */
+  --c-btnh: 67 56 202;       /* solid button hover       #4338ca */
 
   /* Selection */
-  --c-sel: 186 230 253;      /* selected row fill        #bae6fd */
+  --c-sel: 228 231 255;      /* selected row fill        #e4e7ff */
 }
 
 .dark {
   color-scheme: dark;
 
-  /* Surfaces */
-  --c-app: 15 23 42;         /* page background          #0f172a */
-  --c-panel: 30 41 59;       /* chrome / cards           #1e293b */
-  --c-panel2: 51 65 85;      /* raised / hover fill      #334155 */
-  --c-inset: 15 23 42;       /* sunken strips            #0f172a */
+  /* Surfaces — graphite with a cool cast (NOT the legacy blue-slate) */
+  --c-app: 13 15 22;         /* page background          #0d0f16 */
+  --c-panel: 20 23 32;       /* chrome / cards           #141720 */
+  --c-panel2: 29 33 46;      /* raised / hover fill      #1d212e */
+  --c-inset: 16 18 26;       /* sunken strips / inputs   #10121a */
 
   /* Lines */
-  --c-line: 51 65 85;        /* primary border           #334155 */
-  --c-line2: 51 65 85;       /* soft border              #334155 */
+  --c-line: 44 49 66;        /* primary border           #2c3142 */
+  --c-line2: 33 37 51;       /* soft border              #212533 */
 
   /* Text */
-  --c-ink: 248 250 252;      /* primary text             #f8fafc */
-  --c-dim: 148 163 184;      /* muted text               #94a3b8 */
+  --c-ink: 232 234 243;      /* primary text             #e8eaf3 */
+  --c-dim: 148 156 177;      /* muted text               #949cb1 */
 
-  /* Accent (WFT blue — brighter on dark) */
-  --c-accent: 56 189 248;    /* accent text/icons        #38bdf8 */
-  --c-btn: 2 132 199;        /* solid button fill        #0284c7 */
-  --c-btnh: 3 105 161;       /* solid button hover       #0369a1 */
+  /* Accent (indigo — lifted for dark) */
+  --c-accent: 129 140 248;   /* accent text/icons        #818cf8 */
+  --c-btn: 99 102 241;       /* solid button fill        #6366f1 */
+  --c-btnh: 79 70 229;       /* solid button hover       #4f46e5 */
 
   /* Selection */
-  --c-sel: 12 74 110;        /* selected row fill        #0c4a6e */
+  --c-sel: 51 55 108;        /* selected row fill        #33376c */
 }
 
 .dark select option {
-  background-color: #0f172a;
-  color: #f8fafc;
+  background-color: #141720;
+  color: #e8eaf3;
 }
 
 @layer utilities {
   .shadow-2xs {
-    box-shadow: 0 1px 1px 0 rgb(0 0 0 / 0.04);
+    box-shadow: 0 1px 1px 0 rgb(0 0 0 / 0.05);
   }
   .shadow-xs {
-    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.06);
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.07);
   }
   .backdrop-blur-xs {
     backdrop-filter: blur(2px);
@@ -85,41 +85,47 @@ body {
   margin: 0;
   padding: 0;
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'ss01';
   background-color: rgb(var(--c-app));
   color: rgb(var(--c-ink));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom scrollbars for clean forensic enterprise UI */
+::selection {
+  background: rgb(var(--c-sel));
+  color: rgb(var(--c-ink));
+}
+
+/* Custom scrollbars — slim, rounded, unobtrusive */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgb(var(--c-app));
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 2px;
-}
-
-.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: rgb(var(--c-line));
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgb(var(--c-dim) / 0.55);
+  background-clip: content-box;
 }
 
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+.dark ::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-line));
+  background-clip: content-box;
 }
 
 /* ==========================================================================
-   AG Grid — single consolidated skin driven by the theme tokens
+   AG Grid — consolidated skin driven by the theme tokens
    ========================================================================== */
 .ag-theme-quartz,
 .ag-theme-quartz-dark {
@@ -128,8 +134,8 @@ body {
   --ag-header-background-color: rgb(var(--c-inset));
   --ag-row-hover-color: rgb(var(--c-panel2));
   --ag-selected-row-background-color: rgb(var(--c-sel));
-  --ag-border-color: rgb(var(--c-line));
-  --ag-header-foreground-color: rgb(var(--c-ink));
+  --ag-border-color: rgb(var(--c-line2));
+  --ag-header-foreground-color: rgb(var(--c-dim));
   --ag-foreground-color: rgb(var(--c-ink));
   --ag-secondary-foreground-color: rgb(var(--c-dim));
   --ag-icon-font-color: rgb(var(--c-dim));
@@ -142,15 +148,15 @@ body {
   --ag-checkbox-unchecked-color: rgb(var(--c-dim));
   --ag-checkbox-background-color: rgb(var(--c-panel));
   --ag-range-selection-border-color: rgb(var(--c-accent));
-  --ag-row-border-color: rgb(var(--c-line));
+  --ag-row-border-color: rgb(var(--c-line2));
   --ag-borders: solid 1px;
   --ag-row-border-style: solid;
   --ag-row-border-width: 1px;
-  --ag-cell-horizontal-border: 1px solid rgb(var(--c-line));
+  --ag-cell-horizontal-border: 1px solid rgb(var(--c-line2));
   --ag-font-size: 12.5px;
   --ag-grid-size: 5px;
-  --ag-row-height: 38px;
-  --ag-header-height: 40px;
+  --ag-row-height: 36px;
+  --ag-header-height: 38px;
   --ag-cell-horizontal-padding: 14px;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
@@ -158,13 +164,13 @@ body {
 .ag-theme-quartz .ag-header-cell-label {
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 11px;
+  letter-spacing: 0.08em;
+  font-size: 10.5px;
   color: rgb(var(--c-dim));
 }
 
 .ag-theme-quartz .ag-row {
-  border-bottom: 1px solid rgb(var(--c-line));
+  border-bottom: 1px solid rgb(var(--c-line2));
 }
 
 .ag-theme-quartz .ag-row-selected {
@@ -174,7 +180,7 @@ body {
 }
 
 .ag-theme-quartz .ag-cell {
-  line-height: 38px;
+  line-height: 36px;
   display: flex;
   align-items: center;
   overflow: hidden !important;
@@ -202,8 +208,8 @@ body {
 
 /* Force visible vertical & horizontal borders on ALL cells and headers */
 .ag-cell {
-  border-right: 1px solid rgb(var(--c-line)) !important;
-  border-bottom: 1px solid rgb(var(--c-line)) !important;
+  border-right: 1px solid rgb(var(--c-line2)) !important;
+  border-bottom: 1px solid rgb(var(--c-line2)) !important;
   white-space: pre-wrap !important;
   word-break: break-all !important;
   overflow-wrap: anywhere !important;
@@ -215,16 +221,16 @@ body {
 }
 
 .ag-header-cell {
-  border-right: 1px solid rgb(var(--c-line)) !important;
-  border-bottom: 2px solid rgb(var(--c-line)) !important;
+  border-right: 1px solid rgb(var(--c-line2)) !important;
+  border-bottom: 2px solid rgb(var(--c-line2)) !important;
   font-weight: 700 !important;
 }
 
 /* Standard HTML tables inside EventLogs / Malware / Timeline */
 table th, table td {
-  border: 1px solid rgb(var(--c-line));
-  border-right: 1px solid rgb(var(--c-line));
-  border-bottom: 1px solid rgb(var(--c-line));
+  border: 1px solid rgb(var(--c-line2));
+  border-right: 1px solid rgb(var(--c-line2));
+  border-bottom: 1px solid rgb(var(--c-line2));
   white-space: pre-wrap !important;
   word-break: break-word !important;
   text-overflow: clip !important;
@@ -250,76 +256,77 @@ tbody td {
 }
 
 /* ==========================================================================
-   Enterprise Status Badges: Dense, Flat, High-Contrast
+   Status Badges: rounded, uppercase, quiet borders
    ========================================================================== */
 .badge-status-success {
   background-color: #dcfce7;
   color: #166534;
-  border: 1px solid #86efac;
+  border: 1px solid #bbf7d0;
   font-weight: 700;
   text-transform: uppercase;
-  font-family: monospace;
+  font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
 .dark .badge-status-success {
-  background-color: #14532d;
+  background-color: rgb(22 101 52 / 0.25);
   color: #4ade80;
-  border: 1px solid #166534;
+  border: 1px solid rgb(22 101 52 / 0.6);
 }
 
 .badge-status-error {
   background-color: #fee2e2;
   color: #991b1b;
-  border: 1px solid #fca5a5;
+  border: 1px solid #fecaca;
   font-weight: 700;
   text-transform: uppercase;
-  font-family: monospace;
+  font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
 .dark .badge-status-error {
-  background-color: #7f1d1d;
+  background-color: rgb(153 27 27 / 0.3);
   color: #f87171;
-  border: 1px solid #991b1b;
+  border: 1px solid rgb(153 27 27 / 0.65);
 }
 
 .badge-status-running {
-  background-color: #dbeafe;
-  color: #1e40af;
-  border: 1px solid #93c5fd;
+  background-color: #e0e7ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
   font-weight: 700;
   text-transform: uppercase;
-  font-family: monospace;
+  font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
 .dark .badge-status-running {
-  background-color: #1e3a8a;
-  color: #60a5fa;
-  border: 1px solid #1e40af;
+  background-color: rgb(79 70 229 / 0.22);
+  color: #a5b4fc;
+  border: 1px solid rgb(79 70 229 / 0.55);
 }
 
 .badge-status-neutral {
-  background-color: #f1f5f9;
-  color: #475569;
-  border: 1px solid #cbd5e1;
+  background-color: rgb(var(--c-inset));
+  color: rgb(var(--c-dim));
+  border: 1px solid rgb(var(--c-line));
   font-weight: 700;
   text-transform: uppercase;
-  font-family: monospace;
+  font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
 .dark .badge-status-neutral {
-  background-color: #1e293b;
-  color: #94a3b8;
-  border: 1px solid #334155;
+  background-color: rgb(var(--c-panel2));
+  color: rgb(var(--c-dim));
+  border: 1px solid rgb(var(--c-line));
 }
 
 /* ==========================================================================
-   Enterprise Toolbar Buttons & Inputs
+   Buttons & Inputs
    ========================================================================== */
 .wft-btn-primary {
   background-color: rgb(var(--c-btn));
   color: #ffffff;
-  border: 1px solid rgb(var(--c-btnh));
+  border: 1px solid transparent;
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   transition: all 0.15s ease-in-out;
 }
 .wft-btn-primary:hover {
@@ -335,11 +342,52 @@ tbody td {
 }
 .wft-btn-secondary:hover {
   background-color: rgb(var(--c-panel2));
-  border-color: #94a3b8;
+  border-color: rgb(var(--c-dim) / 0.45);
 }
 
-.dark .wft-btn-secondary:hover {
-  border-color: #475569;
+/* === Icon Rail (left navigation) === */
+.rail-item {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--c-dim));
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.rail-item:hover {
+  background: rgb(var(--c-panel2));
+  color: rgb(var(--c-ink));
+}
+.rail-item.active {
+  background: rgb(var(--c-sel));
+  color: rgb(var(--c-accent));
+  box-shadow: inset 2px 0 0 rgb(var(--c-accent));
+}
+.rail-tip {
+  pointer-events: none;
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  background: rgb(var(--c-ink));
+  color: rgb(var(--c-app));
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.12s ease 0.15s;
+  z-index: 80;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+}
+.rail-item:hover .rail-tip,
+.rail-item:focus-visible .rail-tip {
+  opacity: 1;
 }
 
 /* === WFT RESIZABLE PANES === */

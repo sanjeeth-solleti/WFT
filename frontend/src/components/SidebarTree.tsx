@@ -349,13 +349,14 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
 
   return (
     <aside
+      data-testid="sidebar-tree"
       style={{ width: width !== undefined ? `${width}px` : undefined }}
       className={`${
         width !== undefined ? '' : 'w-80'
-      } bg-panel border-r border-line flex flex-col h-full select-none shadow-xs shrink-0 overflow-hidden font-sans`}
+      } bg-panel border-r border-line2 flex flex-col h-full select-none shrink-0 overflow-hidden font-sans`}
     >
       {/* Header & Search */}
-      <div className="p-3 border-b border-line flex flex-col gap-2 shrink-0 bg-app">
+      <div className="p-3 border-b border-line2 flex flex-col gap-2 shrink-0 bg-panel">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-ink">
             <Layers className="w-4 h-4 text-accent" />
@@ -389,7 +390,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
             placeholder="Search artifact types..."
-            className="w-full bg-white dark:bg-app border border-line hover:border-slate-400 focus:border-accent text-ink placeholder-slate-400 text-xs rounded pl-9 pr-7 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent font-sans transition-colors"
+            className="w-full bg-inset border border-transparent hover:border-line focus:border-accent text-ink placeholder-slate-400 text-xs rounded-lg pl-9 pr-7 py-2 focus:outline-none focus:ring-2 focus:ring-accent/25 font-sans transition-colors"
           />
           {searchFilter && (
             <button
@@ -414,15 +415,15 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       </div>
 
       {/* Spacious Hierarchical Tree */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1.5 text-xs bg-panel2/50 dark:bg-app/50">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-2.5 space-y-2 text-xs bg-app/60 dark:bg-app/70">
         {/* Top Item: ALL EVIDENCE showing total case count in bold on right */}
         {!searchFilter && (
           <button
             onClick={() => onSelectArtifact(null)}
-            className={`w-full px-3 py-2.5 rounded flex items-center justify-between text-left transition-all border cursor-pointer ${
+            className={`w-full px-3 py-2.5 rounded-lg flex items-center justify-between text-left transition-all border cursor-pointer ${
               isAllEvidenceSelected
-                ? 'bg-sel border-accent text-ink font-bold shadow-2xs'
-                : 'bg-panel hover:bg-inset dark:hover:bg-panel2 border-line text-ink'
+                ? 'bg-sel border-accent/70 text-ink font-bold shadow-2xs'
+                : 'bg-panel hover:bg-panel2 border-line2 text-ink'
             }`}
             title="All Evidence Items in Active Case"
           >
@@ -467,12 +468,12 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
             return (
               <div
                 key={category}
-                className="rounded border border-line overflow-hidden bg-panel shadow-2xs"
+                className="rounded-xl border border-line2 overflow-hidden bg-panel shadow-2xs"
               >
                 {/* Parent Category Header (Uppercase Bold) */}
                 <button
                   onClick={() => toggleCategory(category)}
-                  className="w-full px-3 py-2 flex items-center justify-between text-left bg-panel2 dark:bg-panel hover:bg-inset dark:hover:bg-panel2 transition-colors group border-b border-line cursor-pointer"
+                  className="w-full px-3 py-2 flex items-center justify-between text-left bg-panel2/70 dark:bg-panel2/40 hover:bg-panel2 transition-colors group border-b border-line2 cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0 overflow-hidden pr-2">
                     <span className="text-slate-400 group-hover:text-ink shrink-0">
@@ -504,8 +505,8 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
                             onClick={() => onSelectArtifact(art)}
                             className={`w-full py-1.5 px-3 flex items-center justify-between text-left transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-sel text-ink font-bold border-l-4 border-l-[#0284c7] dark:border-l-[#38bdf8]'
-                                : 'text-[#0f172a] dark:text-[#cbd5e1] hover:bg-inset dark:hover:bg-panel2'
+                                ? 'bg-sel/80 text-ink font-semibold shadow-[inset_2px_0_0_rgb(var(--c-accent))]'
+                                : 'text-ink/90 hover:bg-panel2'
                             }`}
                             title={`${art.display_name} (${art.table_name})`}
                           >
@@ -537,7 +538,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = ({
       </div>
 
       {/* Left Sidebar Footer */}
-      <div className="p-2.5 border-t border-line bg-app text-xs font-mono text-dim dark:text-dim flex items-center justify-between shrink-0">
+      <div className="p-2.5 border-t border-line2 bg-panel text-xs font-mono text-dim dark:text-dim flex items-center justify-between shrink-0">
         <span>Artifact Tables: {artifacts.length}</span>
         <span className="text-accent font-bold">
           {totalAllRows.toLocaleString()} Rows

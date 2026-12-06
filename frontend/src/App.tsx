@@ -6,6 +6,7 @@ import {
   ArtifactItem,
 } from './api/client';
 import { TopNavBar, TabType } from './components/TopNavBar';
+import IconRail from './components/IconRail';
 import StatusBar from './components/StatusBar';
 import { GlobalFilterBar, GlobalFilterState } from './components/GlobalFilterBar';
 import { SidebarTree, buildSubviewDedupPredicate, normalizeWftCategory } from './components/SidebarTree';
@@ -34,7 +35,7 @@ export const App: React.FC = () => {
     } catch {
       // fallback
     }
-    return 'light';
+    return 'dark';
   });
 
   const [cases, setCases] = useState<CaseSummary[]>([]);
@@ -691,6 +692,20 @@ export const App: React.FC = () => {
       </div>
 
       <main className="flex-1 flex overflow-hidden relative order-3">
+        <IconRail
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          isProcessingRunning={isProcessingRunning}
+          counts={{
+            artifacts: totalAllArtifactRows,
+            timeline: registryData?.timeline_total || 0,
+            eventlogs: totalEvtxCount,
+            filesystem: totalFileSystemCount,
+            malware: totalMalwareHits,
+            regripper: totalRegRipperPlugins,
+            bulkextractor: totalBulkExtractorCount,
+          }}
+        />
         {activeTab === 'dashboard' && (
           <div className="flex-1 h-full overflow-hidden">
             <CaseDashboard
@@ -932,10 +947,10 @@ export const App: React.FC = () => {
       {exportToast && (
         <div
           data-testid="custom-export-toast"
-          className={`order-2 px-4 py-1.5 text-xs font-mono flex items-center justify-between border-b shrink-0 ${
+          className={`order-2 px-4 py-1.5 text-xs font-mono flex items-center justify-between border-b border-line2 shrink-0 ${
             exportToast.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
-              : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
+              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
           }`}
         >
           <span>{exportToast.text}</span>
@@ -987,8 +1002,8 @@ export const App: React.FC = () => {
       )}
 
       {isNewCaseModalOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-panel border border-line rounded-lg max-w-7xl w-full max-h-[92vh] overflow-hidden shadow-2xl flex flex-col text-ink">
+        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-panel border border-line2 rounded-2xl max-w-7xl w-full max-h-[92vh] overflow-hidden shadow-2xl flex flex-col text-ink">
             <ProcessWizard
               currentCaseId={currentCaseId}
               onCaseCreated={(newCid) => {

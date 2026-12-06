@@ -1,28 +1,18 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import React, { useRef, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  LayoutDashboard,
-  Layers,
-  Clock,
-  Terminal,
   PlusCircle,
   RefreshCw,
   HardDrive,
   Hash,
   Sun,
   Moon,
-  Database,
-  Cpu,
-  Activity,
-  ShieldAlert,
-  Settings,
-  ChevronDown,
-  Check,
-  FolderTree,
   Trash2,
   Download,
   FileCode,
   Network,
+  Terminal,
+  Settings,
 } from 'lucide-react';
 import { CaseSummary, apiClient } from '../api/client';
 
@@ -64,13 +54,17 @@ interface TopNavBarProps {
   onToggleTheme: () => void;
 }
 
+const GHOST_BTN =
+  'h-8 px-2.5 rounded-lg border border-transparent text-dim hover:text-ink hover:bg-panel2 inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0';
+
+const ICON_BTN =
+  'h-8 w-8 justify-center !px-0';
+
 export const TopNavBar: React.FC<TopNavBarProps> = ({
   cases,
   currentCaseId,
   onSelectCase,
   onDeleteCase,
-  activeTab,
-  onChangeTab,
   onOpenNewCaseModal,
   onOpenKeywordManager,
   onOpenToolPaths,
@@ -79,20 +73,13 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onExportHtmlReport,
   onRefresh,
   isRefreshing = false,
+  activeTab,
+  onChangeTab,
   isProcessingRunning = false,
-  totalArtifacts = 0,
-  totalTimeline = 0,
-  totalEvtx = 0,
-  totalFileSystem = 0,
-  totalMalwareHits = 0,
-  totalRegRipperPlugins = 0,
-  totalBulkExtractor = 0,
   theme,
   onToggleTheme,
 }) => {
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isDeletingCase, setIsDeletingCase] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const selectSlotRef = useRef<HTMLDivElement>(null);
   const [selectCoords, setSelectCoords] = useState<{ top: number; left: number; width: number; height: number }>({
     top: 9,
@@ -140,16 +127,6 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
     }
   };
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
   // Deduplicate cases by case_id / case_path so 1 case never shows up 3 times
   const uniqueCases = React.useMemo(() => {
     const seen = new Set<string>();
@@ -161,311 +138,130 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
     });
   }, [cases]);
 
-  // Console / Logs removed from dropdown menu and moved to dedicated top-bar button
-  const VIEW_ITEMS: {
-    id: TabType;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
-    badgeColor?: string;
-    description: string;
-  }[] = [
-    {
-      id: 'dashboard',
-      label: 'Dashboard',
-      icon: LayoutDashboard,
-      description: 'Case overview & starting points',
-    },
-    {
-      id: 'artifacts',
-      label: 'Artifacts',
-      icon: Layers,
-      badge: totalArtifacts,
-      badgeColor: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border-sky-300 dark:border-sky-800',
-      description: 'Virtualized evidence grids & categories',
-    },
-    {
-      id: 'regripper',
-      label: 'RegRipper',
-      icon: Cpu,
-      badge: totalRegRipperPlugins,
-      badgeColor: 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border-purple-200 dark:border-purple-800',
-      description: 'Registry hive fast analysis & plugins',
-    },
-    {
-      id: 'bulkextractor',
-      label: 'Bulk Extractor',
-      icon: Database,
-      badge: totalBulkExtractor,
-      badgeColor: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300 border-cyan-300 dark:border-cyan-800',
-      description: 'Carved features, IOCs & frequency histograms',
-    },
-    {
-      id: 'eventlogs',
-      label: 'Event Logs',
-      icon: Activity,
-      badge: totalEvtx,
-      badgeColor: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800',
-      description: 'DFIR Event Logs Workbench',
-    },
-    {
-      id: 'filesystem',
-      label: 'File System',
-      icon: FolderTree,
-      badge: totalFileSystem,
-      badgeColor: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800',
-      description: 'FTK Imager-style file explorer & NTFS inspection',
-    },
-    {
-      id: 'malware',
-      label: 'Malware & Stinger',
-      icon: ShieldAlert,
-      badge: totalMalwareHits,
-      badgeColor: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800',
-      description: 'Trellix Stinger AV & YARA-X scanning',
-    },
-    {
-      id: 'timeline',
-      label: 'Timeline',
-      icon: Clock,
-      badge: totalTimeline,
-      badgeColor: 'bg-line2 text-ink border-line',
-      description: 'Unified super-timeline chronological explorer',
-    },
-  ];
-
-  const activeView = VIEW_ITEMS.find((v) => v.id === activeTab) || VIEW_ITEMS[1];
-  const ActiveIcon = activeTab === 'process' ? Terminal : activeView.icon;
-  const activeLabel = activeTab === 'process' ? 'Execution Logs' : activeView.label;
-
   return (
-    <header className="h-11 bg-panel border-b border-line px-3 flex items-center justify-between gap-2 select-none z-50 shadow-xs font-sans w-full min-w-0 shrink-0">
-      {/* Brand & Case Selector */}
-      <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-        <div className="flex items-center gap-2 pr-2.5 border-r border-line shrink-0" title="Windows Forensic Toolkit (WFT)">
-          <div className="w-8 h-6 rounded bg-btn dark:bg-btnh flex items-center justify-center text-white font-black tracking-wider text-[10px] border border-btnh dark:border-accent shrink-0">
-            WFT
-          </div>
-          <span className="font-extrabold text-xs tracking-wide text-ink flex items-center gap-1.5 leading-none shrink-0">
-            <span className="hidden sm:inline">WINDOWS FORENSIC TOOLKIT</span>
-            <span className="sm:hidden">WFT</span>
-            <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-inset dark:bg-app text-accent border border-line">
-              EXAMINE
-            </span>
-          </span>
+    <header className="h-12 bg-panel border-b border-line2 px-2.5 flex items-center gap-1.5 select-none z-50 w-full min-w-0 shrink-0">
+      {/* Brand */}
+      <div className="flex items-center gap-2 pr-2.5 mr-1 border-r border-line2 shrink-0" title="Windows Forensic Toolkit (WFT)">
+        <div className="w-7 h-7 rounded-[9px] bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center shadow-sm shrink-0">
+          <span className="text-white font-black text-[11px] leading-none tracking-tight">W</span>
         </div>
-
-        {/* Case Selector Dropdown & Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div ref={selectSlotRef} className="relative w-[190px] h-[26px] shrink-0" />
-          {typeof document !== 'undefined' &&
-            createPortal(
-              <div
-                style={{
-                  position: 'fixed',
-                  top: selectCoords.top,
-                  left: selectCoords.left,
-                  width: selectCoords.width,
-                  height: selectCoords.height,
-                  zIndex: 55,
-                }}
-                className="font-sans select-none"
-              >
-                <HardDrive className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                <select
-                  aria-label="Active Evidence Case"
-                  value={currentCaseId}
-                  onChange={(e) => onSelectCase(e.target.value)}
-                  className="w-full h-full bg-white dark:bg-app border border-line hover:border-slate-400 focus:border-accent text-ink text-xs rounded pl-7 pr-6 py-1 focus:outline-none focus:ring-1 focus:ring-accent font-mono transition-colors shadow-2xs truncate"
-                >
-                  {uniqueCases.length === 0 ? (
-                    <option value="">No Cases</option>
-                  ) : (
-                    uniqueCases.map((c) => (
-                      <option key={c.case_id} value={c.case_id}>
-                        {c.case_id} ({c.total_artifact_rows.toLocaleString()} rows)
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>,
-              document.body
-            )}
-
-          {currentCaseId && (
-            <button
-              onClick={handleDeleteCase}
-              disabled={isDeletingCase}
-              className={`p-1.5 rounded border border-rose-300 dark:border-rose-900 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 transition-colors cursor-pointer shrink-0 shadow-2xs ${
-                isDeletingCase ? 'opacity-50 cursor-not-allowed animate-pulse' : ''
-              }`}
-              title={`Permanently Delete Case "${currentCaseId}"`}
-              aria-label={`Delete Case ${currentCaseId}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          <button
-            onClick={onOpenNewCaseModal}
-            className="flex items-center gap-1 px-2.5 py-1 bg-btn hover:bg-btnh text-white text-xs font-semibold rounded border border-btnh shadow-2xs transition-colors cursor-pointer shrink-0"
-            title="Create New Case / Process Evidence"
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            <span>Process</span>
-          </button>
-
-          <button
-            onClick={onOpenKeywordManager}
-            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
-            title="Manage Case Keyword Lists & IOCs"
-          >
-            <Hash className="w-3.5 h-3.5 text-accent" />
-            <span>Keywords</span>
-          </button>
-
-          <button
-            onClick={onOpenToolPaths}
-            className="flex items-center gap-1 px-2 py-1 bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-ink border border-line text-xs font-semibold rounded shadow-2xs transition-colors cursor-pointer shrink-0"
-            title="Configure External Tool Paths & Environment"
-          >
-            <Settings className="w-3.5 h-3.5 text-dim dark:text-dim" />
-            <span>Tool Paths</span>
-          </button>
-
-          <button
-            onClick={onRefresh}
-            className={`p-1 rounded border border-line bg-white hover:bg-panel2 dark:bg-panel dark:hover:bg-panel2 text-dim dark:text-ink/80 transition-colors cursor-pointer shrink-0 ${
-              isRefreshing ? 'animate-spin text-accent' : ''
-            }`}
-            title="Refresh Case Data"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
+        <div className="leading-none hidden md:block">
+          <div className="text-[12px] font-bold text-ink tracking-tight whitespace-nowrap">
+            Windows Forensic Toolkit
+          </div>
+          <div className="text-[8.5px] font-mono text-dim tracking-[0.22em] uppercase mt-0.5">
+            Examine Console
+          </div>
         </div>
       </div>
 
-      {/* View Selector Dropdown (Clean Forensic Views Only — No Console/Logs Clutter) */}
-      <div className="relative shrink-0" ref={dropdownRef}>
-        <button
-          onClick={() => setIsDropdownOpen((prev) => !prev)}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-semibold shadow-2xs transition-all cursor-pointer ${
-            isDropdownOpen
-              ? 'bg-sky-50 dark:bg-sel/40 border-accent text-accent'
-              : 'bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel border-line text-ink'
-          }`}
-          title="Select Active Forensic View"
-          aria-haspopup="true"
-          aria-expanded={isDropdownOpen}
-        >
-          <ActiveIcon className="w-4 h-4 text-accent shrink-0" />
-          <span className="font-bold text-xs tracking-tight">{activeLabel}</span>
-          {activeTab !== 'process' && activeView.badge !== undefined && activeView.badge > 0 && (
-            <span
-              className={`px-1.5 py-0.2 text-[10px] rounded font-mono font-bold border ${activeView.badgeColor}`}
+      {/* Case selector */}
+      <div className="flex items-center gap-1 shrink-0 min-w-0">
+        <div ref={selectSlotRef} className="relative w-[220px] h-8 shrink-0" />
+        {typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              style={{
+                position: 'fixed',
+                top: selectCoords.top,
+                left: selectCoords.left,
+                width: selectCoords.width,
+                height: selectCoords.height,
+                zIndex: 55,
+              }}
+              className="font-sans select-none"
             >
-              {activeView.badge.toLocaleString()}
-            </span>
+              <HardDrive className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-dim pointer-events-none" />
+              <select
+                aria-label="Active Evidence Case"
+                value={currentCaseId}
+                onChange={(e) => onSelectCase(e.target.value)}
+                className="w-full h-full bg-inset border border-line2 hover:border-line focus:border-accent text-ink text-xs rounded-lg pr-6 py-1 focus:outline-none focus:ring-2 focus:ring-accent/25 font-mono transition-colors truncate cursor-pointer"
+                style={{ paddingLeft: 28 }}
+              >
+                {uniqueCases.length === 0 ? (
+                  <option value="">No Cases</option>
+                ) : (
+                  uniqueCases.map((c) => (
+                    <option key={c.case_id} value={c.case_id}>
+                      {c.case_id} ({c.total_artifact_rows.toLocaleString()} rows)
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>,
+            document.body
           )}
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${
-              isDropdownOpen ? 'rotate-180 text-accent' : ''
+
+        {currentCaseId && (
+          <button
+            onClick={handleDeleteCase}
+            disabled={isDeletingCase}
+            className={`h-8 w-8 inline-flex items-center justify-center rounded-lg text-dim hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0 ${
+              isDeletingCase ? 'opacity-50 cursor-not-allowed animate-pulse' : ''
             }`}
-          />
+            title={`Permanently Delete Case "${currentCaseId}"`}
+            aria-label={`Delete Case ${currentCaseId}`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Primary actions */}
+      <div className="flex items-center gap-1 shrink-0">
+        <div className="w-px h-5 bg-line2 mx-1" />
+        <button
+          onClick={onOpenNewCaseModal}
+          className="h-8 flex items-center gap-1.5 px-3 bg-btn hover:bg-btnh text-white text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer shrink-0"
+          title="Create New Case / Process Evidence"
+        >
+          <PlusCircle className="w-3.5 h-3.5" />
+          <span>Process</span>
         </button>
 
-        {isDropdownOpen && (
-          <div className="absolute left-0 mt-1 w-72 bg-panel border border-line rounded-lg shadow-xl z-50 overflow-hidden py-1 animate-in fade-in duration-150">
-            <div className="px-3 py-1.5 border-b border-line bg-inset">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                FORENSIC VIEWS
-              </span>
-            </div>
-            <div className="py-1">
-              {VIEW_ITEMS.map((item) => {
-                const ItemIcon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      onChangeTab(item.id);
-                      setIsDropdownOpen(false);
-                    }}
-                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-xs ${
-                      isActive
-                        ? 'bg-sky-50 dark:bg-sel/50 text-accent font-bold'
-                        : 'hover:bg-inset text-ink'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className={`p-1 rounded shrink-0 ${
-                          isActive
-                            ? 'bg-btn text-white'
-                            : 'bg-inset dark:bg-panel text-dim dark:text-dim'
-                        }`}
-                      >
-                        <ItemIcon className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="truncate">
-                        <div className="leading-tight">{item.label}</div>
-                        <div className="text-[10px] text-slate-400 dark:text-dim font-normal truncate">
-                          {item.description}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {item.badge !== undefined && item.badge > 0 && (
-                        <span
-                          className={`px-1.5 py-0.2 text-[10px] rounded font-mono font-bold border ${item.badgeColor}`}
-                        >
-                          {item.badge.toLocaleString()}
-                        </span>
-                      )}
-                      {isActive && <Check className="w-3.5 h-3.5 text-accent" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <button onClick={onOpenKeywordManager} className={GHOST_BTN} title="Manage Case Keyword Lists & IOCs">
+          <Hash className="w-3.5 h-3.5 text-accent" />
+          <span className="hidden lg:inline">Keywords</span>
+        </button>
+
+        <button onClick={onOpenToolPaths} className={GHOST_BTN} title="Configure External Tool Paths & Environment">
+          <Settings className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Tool Paths</span>
+        </button>
+
+        <button
+          onClick={onRefresh}
+          className={`h-8 w-8 inline-flex items-center justify-center rounded-lg text-dim hover:text-ink hover:bg-panel2 transition-colors cursor-pointer shrink-0 ${
+            isRefreshing ? 'animate-spin text-accent' : ''
+          }`}
+          title="Refresh Case Data"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
       </div>
 
-      {/* Right Controls: Dedicated Execution Logs Toggle + Theme Switcher */}
-      <div className="shrink-0 ml-auto flex items-center gap-2">
-        <div className="hidden 2xl:flex items-center gap-2 pr-2 border-r border-line text-xs text-dim dark:text-dim font-mono">
-          <div className="flex items-center gap-1" title="Total Evidence Rows">
-            <Database className="w-3 h-3 text-accent" />
-            <span className="font-semibold text-ink">
-              {totalArtifacts.toLocaleString()}
-            </span>
-          </div>
-        </div>
-
+      {/* Right controls */}
+      <div className="shrink-0 ml-auto flex items-center gap-1">
         {currentCaseId && onOpenConnections && (
-          <button
-            type="button"
-            onClick={onOpenConnections}
-            className="flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-accent shadow-2xs transition-colors cursor-pointer shrink-0"
-            title="Open Cross-Artifact Entity Connections Graph"
-          >
+          <button type="button" onClick={onOpenConnections} className={GHOST_BTN} title="Open Cross-Artifact Entity Connections Graph">
             <Network className="w-3.5 h-3.5 shrink-0" />
-            <span>Connections</span>
+            <span className="hidden xl:inline">Connections</span>
           </button>
         )}
+
+        <div className="w-px h-5 bg-line2 mx-1 hidden xl:block" />
 
         {currentCaseId && onExportCsv && (
           <button
             type="button"
             onClick={onExportCsv}
             data-testid="topnav-export-csv-btn"
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink shadow-2xs transition-colors cursor-pointer shrink-0"
+            className={GHOST_BTN}
             title="Export Active Evidence Table to CSV"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>Export CSV</span>
+            <Download className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <span className="hidden xl:inline">Export CSV</span>
           </button>
         )}
 
@@ -474,25 +270,27 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             type="button"
             onClick={onExportHtmlReport}
             data-testid="topnav-export-html-btn"
-            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border border-line bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink shadow-2xs transition-colors cursor-pointer shrink-0"
+            className={GHOST_BTN}
             title="Export Standalone HTML Forensic Case Report"
           >
             <FileCode className="w-3.5 h-3.5 text-accent shrink-0" />
-            <span>Export HTML</span>
+            <span className="hidden xl:inline">Export HTML</span>
           </button>
         )}
 
+        <div className="w-px h-5 bg-line2 mx-1" />
+
         <button
           onClick={() => onChangeTab(activeTab === 'process' ? 'artifacts' : 'process')}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border shadow-2xs transition-colors cursor-pointer shrink-0 ${
+          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
             activeTab === 'process'
-              ? 'bg-btn text-white border-btnh'
-              : 'bg-white hover:bg-panel2 dark:bg-app dark:hover:bg-panel2 text-ink border-line'
+              ? 'bg-sel text-accent border-transparent'
+              : 'border-transparent text-dim hover:text-ink hover:bg-panel2'
           }`}
           title={isProcessingRunning ? 'Pipeline Running — Click to View Live Execution Logs' : 'View Pipeline Execution Logs'}
         >
           <Terminal className="w-3.5 h-3.5 shrink-0" />
-          <span>Logs</span>
+          <span className="hidden xl:inline">Logs</span>
           {isProcessingRunning && (
             <span
               className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
@@ -503,20 +301,14 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
         <button
           onClick={onToggleTheme}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-app hover:bg-line2 dark:bg-app dark:hover:bg-panel2 text-ink text-xs font-semibold border border-line shadow-2xs transition-colors cursor-pointer shrink-0"
+          className={`${GHOST_BTN} ${ICON_BTN}`}
           title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} theme`}
           aria-label={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} theme`}
         >
           {theme === 'light' ? (
-            <>
-              <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span className="font-semibold text-xs">Light</span>
-            </>
+            <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           ) : (
-            <>
-              <Moon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="font-semibold text-xs">Dark</span>
-            </>
+            <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
           )}
         </button>
       </div>

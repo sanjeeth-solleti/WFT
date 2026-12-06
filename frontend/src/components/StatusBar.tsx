@@ -30,7 +30,7 @@ const StatusBar: React.FC<StatusBarProps> = ({
   hasCase,
 }) => {
   return (
-    <footer className="order-4 shrink-0 h-6 px-3 flex items-center justify-between gap-4 bg-panel border-t border-line text-[10.5px] font-mono text-dim select-none">
+    <footer className="order-4 shrink-0 h-7 px-3 flex items-center justify-between gap-4 bg-panel border-t border-line2 text-[10.5px] font-mono text-dim select-none">
       <div className="flex items-center gap-4 min-w-0">
         <span className="flex items-center gap-1.5 shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-accent inline-block" aria-hidden="true" />
