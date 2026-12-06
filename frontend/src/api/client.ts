@@ -1648,6 +1648,7 @@ export const apiClient = {
       part_index?: number;
       vss_index?: number;
       include_deleted?: boolean;
+      deleted_only?: boolean;
       carved_only?: boolean;
       sort_col?: string;
       sort_dir?: string;
@@ -1673,6 +1674,7 @@ export const apiClient = {
     if (params?.part_index !== undefined) query.set('part_index', String(params.part_index));
     if (params?.vss_index !== undefined) query.set('vss_index', String(params.vss_index));
     if (params?.include_deleted !== undefined) query.set('include_deleted', String(params.include_deleted));
+    if (params?.deleted_only) query.set('deleted_only', 'true');
     if (params?.carved_only !== undefined) query.set('carved_only', String(params.carved_only));
     if (params?.sort_col) query.set('sort_col', params.sort_col);
     if (params?.sort_dir) query.set('sort_dir', params.sort_dir);

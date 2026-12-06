@@ -92,7 +92,6 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
       { id: 'os_evtx', name: 'Event Logs (EVTX)', tool: 'EvtxECmd.exe', desc: 'Security, System, PowerShell, Sysmon, Defender, TerminalServices' },
       { id: 'os_tasks', name: 'Scheduled Tasks (XML)', tool: 'CorporateIRParser', desc: 'Windows scheduled job definitions, triggers, and execution actions' },
       { id: 'os_powershell', name: 'PowerShell History', tool: 'CorporateIRParser', desc: 'ConsoleHost_history.txt command-line audit trail' },
-      { id: 'os_wpn_notifications', name: 'Push Notifications', tool: 'CorporateIRParser', desc: 'Windows push notifications database (wpndatabase.db)' },
       { id: 'os_wxt_activity', name: 'Windows Timeline Activities', tool: 'WxTCmd.exe', desc: 'User activity history and app engagement from ActivitiesCache.db' },
     ],
   },
@@ -145,7 +144,7 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
     ],
   },
   {
-    category: 'Registry & OS',
+    category: 'Registry & Persistence',
     icon: 'reg',
     items: [
       { id: 'registry_recmd', name: 'Registry Hives (RECmd)', tool: 'RECmd.exe', desc: 'Kroll Batch RECmd registry hive analysis across SYSTEM, SOFTWARE, NTUSER' },
@@ -154,7 +153,7 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
     ],
   },
   {
-    category: 'Network & SRUM',
+    category: 'Network, SRUM & SUM',
     icon: 'net',
     items: [
       { id: 'network_srum_app', name: 'SRUM App Resource Usage', tool: 'SrumECmd.exe', desc: 'System Resource Usage Monitor: CPU runtime, foreground/background cycles' },
@@ -214,7 +213,7 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
     category: 'Media',
     icon: 'media',
     items: [
-      { id: 'media_files', name: 'Carved Media & EXIF Metadata', tool: 'MediaParser', desc: 'JPEG, PNG, MP4, thumbcache extraction and EXIF camera geolocation' },
+      { id: 'media_files', name: 'Media, Thumbnails & EXIF', tool: 'MediaParser', desc: 'JPEG, PNG, MP4, thumbcache extraction and EXIF camera geolocation' },
     ],
   },
   {
@@ -694,7 +693,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
       setEnableOcr(false);
       setSelectedPreset('malware');
     } else {
-      // Comprehensive IR: checks ALL 43 catalog items including fs_vss, carve_files, bulk_extractor + web_hindsight
+      // Comprehensive IR: checks ALL 42 catalog items including fs_vss, carve_files, bulk_extractor + web_hindsight
       ARTIFACT_CATEGORIES_CATALOG.forEach((cat) => cat.items.forEach((item) => next.add(item.id)));
       next.add('web_hindsight');
       setSelectedArtifactIds(next);
@@ -1155,7 +1154,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-dim dark:text-ink/80 mt-1.5">
-                        All 43 options: 16 EZ Tools, SQLECmd, VSS, Data Carving, Bulk Extractor, Browsers, YARA-X, Stinger &amp; OCR.
+                        All 42 options: 16 EZ Tools, SQLECmd, VSS, Data Carving, Bulk Extractor, Browsers, YARA-X, Stinger &amp; OCR.
                       </div>
                     </button>
 

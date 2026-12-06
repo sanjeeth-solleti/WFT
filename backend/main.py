@@ -5831,6 +5831,7 @@ def get_filesystem_files(
     part_index: Optional[int] = Query(None, description="Optional partition index"),
     vss_index: Optional[int] = Query(None, description="Optional VSS store index"),
     include_deleted: bool = Query(True, description="Include deleted/unallocated entries"),
+    deleted_only: bool = Query(False, description="Return only deleted/unallocated entries"),
     carved_only: bool = Query(False, description="Return carved files only"),
     sort_col: Optional[str] = Query(None),
     sort_dir: str = Query("asc"),
@@ -6058,8 +6059,19 @@ def get_filesystem_files(
                         v_params.extend(cand_parents)
                         v_params.extend(subtree_likes)
 
-                if not include_deleted and eff_vss is None:
+                if not include_deleted and not deleted_only and eff_vss is None:
                     v_clauses.append(f"{alloc_expr} = TRUE")
+                if deleted_only:
+                    v_clauses.append(f"{alloc_expr} = FALSE")
+                vf_sort_map = {
+                    "file_name": fn_expr, "name": fn_expr,
+                    "file_size": sz_expr, "size_bytes": sz_expr,
+                    "si_created": sic_col, "created": sic_col,
+                    "si_modified": sim_col, "modified": sim_col,
+                    "si_accessed": sia_col, "accessed": sia_col,
+                    "si_changed": sich_col, "entry_modified": sich_col,
+                }
+                vf_ord_expr = vf_sort_map.get((sort_col or "").lower(), fn_expr)
                 if search and search.strip():
                     esc_s = f"%{escape_ilike(search.strip())}%"
                     v_clauses.append(f"({fn_expr} ILIKE ? ESCAPE '\\' OR {vp_search_expr} ILIKE ? ESCAPE '\\')")
@@ -6102,7 +6114,7 @@ def get_filesystem_files(
                                {srel_expr}, {p_col or 'NULL'}, {vp_expr}
                         FROM vfs_files
                         WHERE {v_where}
-                        ORDER BY {dir_expr} DESC, {fn_expr} {'DESC' if desc_flag else 'ASC'}
+                        ORDER BY {dir_expr} DESC, {vf_ord_expr} {'DESC' if desc_flag else 'ASC'} NULLS LAST
                         LIMIT ? OFFSET ?;
                         """,
                         v_params + [limit, offset],
@@ -6199,7 +6211,7 @@ def get_filesystem_files(
                                 row_id=vr[0],
                             ))
                             vf_total += 1
-                    if eff_vss is not None and staging_dir and staging_dir.is_dir() and offset == 0:
+                    if eff_vss is not None and staging_dir and staging_dir.is_dir() and offset == 0 and not deleted_only:
                         for cand_vss_d in (
                             staging_dir / "VSS" / f"VSS_{eff_vss}",
                             staging_dir / "VSS" / f"vss_{eff_vss}",
@@ -6247,8 +6259,10 @@ def get_filesystem_files(
             if not (search and search.strip()) and not kw_terms and norm_rel:
                 m_clauses.append("ParentPath = ?")
                 m_params.append(norm_rel)
-            if not include_deleted and "InUse" in mft_cols:
+            if not include_deleted and not deleted_only and "InUse" in mft_cols:
                 m_clauses.append("COALESCE(InUse, TRUE) = TRUE")
+            if deleted_only and "InUse" in mft_cols:
+                m_clauses.append("COALESCE(InUse, TRUE) = FALSE")
             if search and search.strip():
                 esc_s = f"%{escape_ilike(search.strip())}%"
                 m_clauses.append("(COALESCE(FileName, '') ILIKE ? ESCAPE '\\' OR COALESCE(ParentPath, '') ILIKE ? ESCAPE '\\')")
@@ -6289,6 +6303,9 @@ def get_filesystem_files(
                     "size_bytes": "TRY_CAST(FileSize AS BIGINT)",
                     "si_created": "Created0x10" if "Created0x10" in mft_cols else "FileName",
                     "si_modified": "LastModified0x10" if "LastModified0x10" in mft_cols else "FileName",
+                    "si_accessed": "LastAccess0x10" if "LastAccess0x10" in mft_cols else "FileName",
+                    "si_changed": "LastRecordChange0x10" if "LastRecordChange0x10" in mft_cols else "FileName",
+                    "entry_modified": "LastRecordChange0x10" if "LastRecordChange0x10" in mft_cols else "FileName",
                 }
                 ord_expr = sort_map.get((sort_col or "").lower(), "FileName")
                 rows = cur.execute(
@@ -6361,7 +6378,7 @@ def get_filesystem_files(
             cand_part = (staging_dir / f"Part{eff_part}") if eff_part is not None else staging_dir
             disk_base = cand_part if cand_part.is_dir() else staging_dir
 
-        if disk_base and disk_base.is_dir():
+        if disk_base and disk_base.is_dir() and not deleted_only:
             target_disk = disk_base if norm_rel == "." else (disk_base / norm_rel[2:])
             try:
                 resolved_target = target_disk.resolve()

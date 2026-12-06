@@ -9083,6 +9083,10 @@ video {
 .border-rose-400\/30 {
   border-color: rgb(251 113 133 / 0.3);
 }
+.border-rose-700 {
+  --tw-border-opacity: 1;
+  border-color: rgb(190 18 60 / var(--tw-border-opacity, 1));
+}
 .border-sky-200 {
   --tw-border-opacity: 1;
   border-color: rgb(186 230 253 / var(--tw-border-opacity, 1));

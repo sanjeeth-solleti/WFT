@@ -864,7 +864,7 @@ def test_process_wizard_initial_options_presets_keywords_and_tool_paths(
 
     # Step 3: Verify default selection = 40 standard items, heavy 3 unchecked, and count() == 1 per checkbox!
     page.get_by_text("Processing Options", exact=False).first.click()
-    assert page.get_by_text("Artifact Selection (40)").is_visible()
+    assert page.get_by_text("Artifact Selection (39)").is_visible()
 
     for heavy_id in ("fs_vss", "carve_files", "bulk_extractor"):
         cb = page.get_by_test_id(f"artifact-checkbox-{heavy_id}")
@@ -872,7 +872,7 @@ def test_process_wizard_initial_options_presets_keywords_and_tool_paths(
         assert not cb.is_checked()
 
     # Verify 'sqlecmd' and 'artifact_stinger_hits' exist in catalog with count() == 1 and checked by default
-    page.get_by_role("button", name="Registry & OS").click()
+    page.get_by_role("button", name="Registry & Persistence").click()
     sqlecmd_cb = page.get_by_test_id("artifact-checkbox-sqlecmd")
     assert sqlecmd_cb.count() == 1
     assert sqlecmd_cb.is_checked()
@@ -896,7 +896,7 @@ def test_process_wizard_initial_options_presets_keywords_and_tool_paths(
     # Step 1 Presets: 'Comprehensive IR' checks all 43; 'Quick Triage' unchecks heavy 3 without clobbering sourceType
     page.get_by_text("Case Details", exact=False).first.click()
     page.get_by_role("button", name="Comprehensive IR").click()
-    assert page.get_by_text("43 Selected").is_visible()
+    assert page.get_by_text("42 Selected").is_visible()
     assert page.get_by_text("VSS+Carve+BE").is_visible()
 
     page.get_by_role("button", name="Quick Triage").click()

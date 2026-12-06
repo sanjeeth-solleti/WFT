@@ -155,14 +155,16 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
   const [leftWidth, setLeftWidth] = useState(290);
   const [topHeightPercent, setTopHeightPercent] = useState(50);
 
-  // FTK Imager Exact Columns: Name | Size | Type | Date Accessed | Date Created | Date Modified
+  // FTK Imager Exact Columns: Name | Size | Type | Date Accessed | Date Created | Date Modified | Entry Modified | Status
   const [colWidths, setColWidths] = useState<Record<string, number>>({
     name: 260,
     size: 95,
     type: 110,
-    accessed: 185,
-    created: 185,
-    modified: 185,
+    accessed: 175,
+    created: 175,
+    modified: 175,
+    entry_modified: 175,
+    status: 92,
   });
 
   const [isDraggingLeft, setIsDraggingLeft] = useState(false);
@@ -187,6 +189,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
   const [isLoadingMoreFiles, setIsLoadingMoreFiles] = useState(false);
   const pageSize = 150;
   const [selectedFile, setSelectedFile] = useState<FileSystemFileItem | null>(null);
+  const [sortState, setSortState] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null);
+  const [deletedOnly, setDeletedOnly] = useState(false);
 
   // Full-Width Bottom Viewer Tabs (Hex | Text | Strings | NTFS & $MFT Properties)
   const [viewerTab, setViewerTab] = useState<'hex' | 'text' | 'strings' | 'properties'>('hex');
@@ -565,6 +569,9 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
             globalFilterState?.contentTypes && globalFilterState.contentTypes.length > 0
               ? globalFilterState.contentTypes
               : undefined,
+          deleted_only: deletedOnly || undefined,
+          sort_col: sortState?.col,
+          sort_dir: sortState?.dir,
           limit: pageSize,
           offset: reset ? 0 : files.length,
         });
@@ -602,6 +609,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
       globalFilterState?.dateRange?.endUtc,
       globalFilterState?.contentTypes,
       files.length,
+      deletedOnly,
+      sortState,
     ]
   );
 
@@ -618,6 +627,8 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
     globalFilterState?.dateRange?.startUtc,
     globalFilterState?.dateRange?.endUtc,
     globalFilterState?.contentTypes,
+    deletedOnly,
+    sortState,
   ]);
 
   const displayedFiles = useMemo(() => {
@@ -655,6 +666,14 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
 
   const resolveFileTargetPath = (file: FileSystemFileItem): string =>
     file.staged_file_path || file.full_path || file.path || file.file_name || file.name || '';
+
+  const handleSortClick = (sortCol: string) => {
+    setSortState((prev) =>
+      prev && prev.col === sortCol
+        ? { col: sortCol, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { col: sortCol, dir: 'asc' }
+    );
+  };
 
   const loadHexPage = useCallback(
     async (file: FileSystemFileItem, offset: number = 0) => {
@@ -966,6 +985,19 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                 >
                   {isGlobalSearch ? 'All Partitions' : 'Active Folder'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setDeletedOnly((p) => !p)}
+                  title="Show only deleted / unallocated entries"
+                  className={`px-2 py-0.5 text-[10px] font-bold rounded border cursor-pointer flex items-center gap-1 ${
+                    deletedOnly
+                      ? 'bg-rose-600 text-white border-rose-700'
+                      : 'bg-panel text-dim dark:text-ink/80 border-line'
+                  }`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Deleted Only
+                </button>
               </div>
             </div>
 
@@ -987,31 +1019,47 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                 <thead className="sticky top-0 bg-app border-b border-line z-10 text-[11px] font-semibold text-ink dark:text-ink select-none">
                   <tr>
                     {[
-                      { key: 'name', label: 'Name', align: 'text-left' },
-                      { key: 'size', label: 'Size', align: 'text-right' },
+                      { key: 'name', label: 'Name', align: 'text-left', sortCol: 'file_name' },
+                      { key: 'size', label: 'Size', align: 'text-right', sortCol: 'size_bytes' },
                       { key: 'type', label: 'Type', align: 'text-left' },
-                      { key: 'accessed', label: 'Date Accessed', align: 'text-left' },
-                      { key: 'created', label: 'Date Created', align: 'text-left' },
-                      { key: 'modified', label: 'Date Modified', align: 'text-left' },
-                    ].map((col) => (
-                      <th
-                        key={col.key}
-                        style={{ width: `${colWidths[col.key]}px` }}
-                        className={`relative px-2.5 py-1.5 border-r border-line whitespace-nowrap overflow-hidden text-ellipsis ${col.align}`}
-                      >
-                        <span>{col.label}</span>
-                        <div
-                          onMouseDown={(e) => startColumnResize(col.key, e)}
-                          className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-btn/60"
-                        />
-                      </th>
-                    ))}
+                      { key: 'accessed', label: 'Date Accessed', align: 'text-left', sortCol: 'si_accessed' },
+                      { key: 'created', label: 'Date Created', align: 'text-left', sortCol: 'si_created' },
+                      { key: 'modified', label: 'Date Modified', align: 'text-left', sortCol: 'si_modified' },
+                      { key: 'entry_modified', label: 'Entry Modified', align: 'text-left', sortCol: 'entry_modified' },
+                      { key: 'status', label: 'Status', align: 'text-left' },
+                    ].map((col) => {
+                      const isActive = Boolean(col.sortCol && sortState?.col === col.sortCol);
+                      return (
+                        <th
+                          key={col.key}
+                          style={{ width: `${colWidths[col.key]}px` }}
+                          onClick={col.sortCol ? () => handleSortClick(col.sortCol!) : undefined}
+                          className={`relative px-2.5 py-1.5 border-r border-line whitespace-nowrap overflow-hidden text-ellipsis ${col.align} ${
+                            col.sortCol ? 'cursor-pointer hover:text-accent' : ''
+                          } ${isActive ? 'text-accent' : ''}`}
+                        >
+                          <span>
+                            {col.label}
+                            {col.sortCol && (
+                              <span className="ml-1 text-[9px] opacity-70">
+                                {isActive ? (sortState?.dir === 'asc' ? '▲' : '▼') : '⇅'}
+                              </span>
+                            )}
+                          </span>
+                          <div
+                            onMouseDown={(e) => startColumnResize(col.key, e)}
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-btn/60"
+                          />
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="font-sans text-[12px]">
                   {displayedFiles.length === 0 && !isFilesLoading ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
+                      <td colSpan={8} className="py-10 text-center text-slate-400 text-xs">
                         No files in this directory or matching active filters.
                       </td>
                     </tr>
@@ -1081,8 +1129,20 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                           <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap font-mono text-[11px]">
                             {formatFtkTimestamp(file.si_created)}
                           </td>
-                          <td className="px-2.5 py-1 whitespace-nowrap font-mono text-[11px]">
+                          <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap font-mono text-[11px]">
                             {formatFtkTimestamp(file.si_modified)}
+                          </td>
+                          <td className="px-2.5 py-1 border-r border-line2 whitespace-nowrap font-mono text-[11px]">
+                            {formatFtkTimestamp(file.si_changed ?? file.si_mft_modified)}
+                          </td>
+                          <td className="px-2.5 py-1 whitespace-nowrap text-[10px] font-bold">
+                            {file.is_directory ? (
+                              <span className="text-slate-400">—</span>
+                            ) : file.in_use ? (
+                              <span className="text-emerald-600">ALLOCATED</span>
+                            ) : (
+                              <span className="text-rose-500">DELETED</span>
+                            )}
                           </td>
                         </tr>
                       );
