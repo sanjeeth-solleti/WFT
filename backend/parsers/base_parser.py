@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover - pure-Python fallback path exercised when pandas is absent
     pd = None  # type: ignore[assignment]
 
-from backend.config import get_case_dir, get_case_log_file, get_case_staging_dir, wft_log_ts, wft_log_tz_label
+from backend.config import get_case_dir, get_case_log_file, get_case_staging_dir, wft_log_ts, wft_log_tz_label, wft_print_line
 from backend.db.engine import DuckDBManager, log_processing_event
 
 
@@ -731,7 +731,7 @@ class BaseParser:
             cursor.execute(ddl_sql)
 
     def _log(self, message: str, level: str = "INFO") -> None:
-        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s*UTC)?\]\s*", "", message).strip()
+        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s+(?:IST|UTC))?\]\s*", "", message).strip()
         timestamp = wft_log_ts()
         cls_name = self.__class__.__name__
         formatted = _sanitize_utf8_str(f"[{timestamp}] [{level}] [{cls_name}] {message}")
@@ -740,13 +740,7 @@ class BaseParser:
                 return
             self._last_log_msg = norm_msg
             try:
-                print(formatted)
-            except UnicodeEncodeError:
-                try:
-                    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
-                    print(formatted.encode(enc, errors="replace").decode(enc, errors="replace"))
-                except Exception:
-                    pass
+                wft_print_line(formatted)
             except Exception:
                 pass
             try:

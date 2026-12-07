@@ -229,13 +229,13 @@ class EZToolRunner:
 
     def _log(self, message: str, level: str = "INFO") -> None:
         """Helper to append timestamped logs to the case processing log file and console."""
-        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\s*", "", message).strip()
+        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s+(?:IST|UTC))?\]\s*", "", message).strip()
         with self._log_lock:
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return
             self._last_log_msg = norm_msg
         ts = wft_config.wft_log_ts()
-        print(f"[{ts}] [{level}] [EZToolRunner] {message}")
+        wft_config.wft_print_line(f"[{ts}] [{level}] [EZToolRunner] {message}")
         try:
             if getattr(self, "log_file", None):
                 with self._log_lock:
@@ -317,7 +317,7 @@ class EZToolRunner:
         thread-safe disk logging, and lock-serialized processing_logs telemetry.
         """
         cmd_str = " ".join([f'"{c}"' if " " in c else c for c in cmd_list])
-        print(f"\n[EZToolRunner][{module_name}] Executing: {cmd_str}")
+        self._log(f"[{module_name}] Executing: {cmd_str}")
 
         env = os.environ.copy()
         env.setdefault("DOTNET_ROLL_FORWARD", "Major")
@@ -354,7 +354,7 @@ class EZToolRunner:
         except subprocess.TimeoutExpired:
             duration_ms = int((time.time() - start_time) * 1000)
             err_msg = f"Subprocess timed out after {eff_timeout}s: {cmd_str}"
-            print(f"[EZToolRunner][{module_name}] WARNING: {err_msg}")
+            self._log(f"[{module_name}] WARNING: {err_msg}", level="WARNING")
             with DuckDBManager.get_lock(self.case_id):
                 log_processing_event(
                     case_id=self.case_id,
@@ -370,7 +370,7 @@ class EZToolRunner:
         except Exception as exc:
             duration_ms = int((time.time() - start_time) * 1000)
             err_msg = f"Subprocess launch failed: {exc}"
-            print(f"[EZToolRunner][{module_name}] ERROR: {err_msg}")
+            self._log(f"[{module_name}] ERROR: {err_msg}", level="ERROR")
             with DuckDBManager.get_lock(self.case_id):
                 log_processing_event(
                     case_id=self.case_id,
@@ -409,14 +409,14 @@ class EZToolRunner:
         else:
             err_msg = None
 
-        print(
-            f"[EZToolRunner][{module_name}] Finished with ExitCode={proc.returncode} "
+        self._log(
+            f"[{module_name}] Finished with ExitCode={proc.returncode} "
             f"in {duration_ms}ms"
         )
         if proc.stdout and proc.stdout.strip():
-            print(f"--- stdout ({module_name}) ---\n{proc.stdout.strip()[:1000]}")
+            self._log(f"[{module_name}] stdout: {proc.stdout.strip()[:1000]}")
         if raw_stderr:
-            print(f"--- stderr ({module_name}) ---\n{raw_stderr[:1000]}")
+            self._log(f"[{module_name}] stderr: {raw_stderr[:1000]}")
 
         log_entry = (
             f"[{wft_config.wft_log_ts()}] [{module_name}] ExitCode={proc.returncode} "
@@ -833,7 +833,7 @@ class EZToolRunner:
         """
         valid_csvs = [p.resolve() for p in csv_paths if p.exists() and p.stat().st_size > 0]
         if not valid_csvs:
-            print(f"[EZToolRunner] Skipping empty or missing CSV list for '{table_name}'")
+            self._log(f"Skipping empty or missing CSV list for '{table_name}'")
             return 0
 
         if len(valid_csvs) == 1:
@@ -846,9 +846,7 @@ class EZToolRunner:
             union_opt = ", union_by_name=true"
 
         start_time = time.time()
-        print(
-            f"[EZToolRunner] Ingesting {len(valid_csvs)} CSV(s) -> Table: '{table_name}'"
-        )
+        self._log(f"Ingesting {len(valid_csvs)} CSV(s) -> Table: '{table_name}'")
 
         for _csv_attempt in range(4):
             try:
@@ -906,8 +904,9 @@ class EZToolRunner:
                 cursor.execute(ingest_sql)
             except Exception as exc:
                 if "Conversion Error" not in str(exc) or "out of range for the destination type INT32" not in str(exc):
-                    print(
-                        f"[EZToolRunner] Warning: all_varchar=false ingestion failed ({exc}). Retrying with all_varchar=true..."
+                    self._log(
+                        f"Warning: all_varchar=false ingestion failed ({exc}). Retrying with all_varchar=true...",
+                        level="WARNING",
                     )
                 fallback_sql = f"""
                 CREATE OR REPLACE TABLE "{table_name}" AS
@@ -919,8 +918,9 @@ class EZToolRunner:
                 try:
                     cursor.execute(fallback_sql)
                 except Exception as fb_exc:
-                    print(
-                        f"[EZToolRunner] Warning: read_csv_auto fallback failed ({fb_exc}). Retrying with explicit CSV dialect..."
+                    self._log(
+                        f"Warning: read_csv_auto fallback failed ({fb_exc}). Retrying with explicit CSV dialect...",
+                        level="WARNING",
                     )
                     explicit_csv_sql = f"""
                     CREATE OR REPLACE TABLE "{table_name}" AS
@@ -932,8 +932,9 @@ class EZToolRunner:
                     try:
                         cursor.execute(explicit_csv_sql)
                     except Exception as exp_exc:
-                        print(
-                            f"[EZToolRunner] Warning: explicit read_csv failed for '{table_name}' ({exp_exc}); skipping CSV ingestion."
+                        self._log(
+                            f"Warning: explicit read_csv failed for '{table_name}' ({exp_exc}); skipping CSV ingestion.",
+                            level="WARNING",
                         )
                         return 0
 
@@ -989,8 +990,8 @@ class EZToolRunner:
                 error_message=None,
             )
 
-        print(
-            f"[EZToolRunner] Ingested {row_count} rows into table '{table_name}' "
+        self._log(
+            f"Ingested {row_count} rows into table '{table_name}' "
             f"in {duration_ms}ms (artifact_id='{artifact_id}')"
         )
         return row_count
@@ -1248,9 +1249,9 @@ class EZToolRunner:
                     """,
                     [artifact_id, category, display_name, view_name, src_tool, v_count],
                 )
-                print(f"[EZToolRunner] Created virtual registry view '{view_name}' ({v_count} rows)")
+                self._log(f"Created virtual registry view '{view_name}' ({v_count} rows)")
             except Exception as ex:
-                print(f"[EZToolRunner] Failed creating view '{view_name}': {ex}")
+                self._log(f"Failed creating view '{view_name}': {ex}")
 
     def ingest_csv_directory(self, tool_name: str, csv_dir: Path) -> Dict[str, int]:
         """
@@ -1437,7 +1438,7 @@ class EZToolRunner:
         with _acquire_clean_hives_lock(self.case_id, self.case_dir):
             active_roots = self._collect_staged_hive_roots(staged_registry_dir=staged_registry_dir)
             if not active_roots:
-                print(f"[EZToolRunner][rla] No staged registry hives found under '{self.staging_dir}'. Skipping.")
+                self._log(f"[rla] No staged registry hives found under '{self.staging_dir}'. Skipping.")
                 return False
 
             self.clean_hives_dir.mkdir(parents=True, exist_ok=True)
@@ -1504,7 +1505,7 @@ class EZToolRunner:
                                 dest_f.parent.mkdir(parents=True, exist_ok=True)
                                 shutil.copy2(f, dest_f)
                         except Exception as copy_ex:
-                            print(f"[EZToolRunner][rla] Notice copying remaining hive '{f}': {copy_ex}")
+                            self._log(f"[rla] Notice copying remaining hive '{f}': {copy_ex}")
 
                 # Atomically publish built hives into self.clean_hives_dir without ever deleting live targets first
                 installed_targets: Set[Path] = set()
@@ -1571,7 +1572,7 @@ class EZToolRunner:
                 shutil.rmtree(build_dir, ignore_errors=True)
 
             cleaned_files = [p for p in self.clean_hives_dir.rglob("*") if p.is_file()]
-            print(f"[EZToolRunner][rla] Cleaned hives count in '{self.clean_hives_dir}': {len(cleaned_files)}")
+            self._log(f"[rla] Cleaned hives count in '{self.clean_hives_dir}': {len(cleaned_files)}")
             return len(cleaned_files) > 0
 
     def run_rla(self, staged_registry_dir: Optional[Path] = None) -> bool:
@@ -1595,7 +1596,7 @@ class EZToolRunner:
             target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".pf" for f in target.rglob("*")):
-            print("[EZToolRunner][PECmd] No .pf Prefetch files found. Skipping.")
+            self._log("[PECmd] No .pf Prefetch files found. Skipping.")
             return {}
 
         pecmd_exe = self._find_ez_binary_with_fallback("PECmd.exe", "WFT_EZ_PECMD_EXE")
@@ -1651,7 +1652,7 @@ class EZToolRunner:
                             targets.append(f.resolve())
 
         if not targets:
-            print("[EZToolRunner][AmcacheParser] Amcache.hve not found. Skipping.")
+            self._log("[AmcacheParser] Amcache.hve not found. Skipping.")
             return {}
 
         amcache_exe = self._find_ez_binary_with_fallback("AmcacheParser.exe", "WFT_EZ_AMCACHE_EXE")
@@ -1708,7 +1709,7 @@ class EZToolRunner:
                             targets.append(f.resolve())
 
         if not targets:
-            print("[EZToolRunner][AppCompatCacheParser] SYSTEM hive not found. Skipping.")
+            self._log("[AppCompatCacheParser] SYSTEM hive not found. Skipping.")
             return {}
 
         shimcache_exe = self._find_ez_binary_with_fallback("AppCompatCacheParser.exe", "WFT_EZ_SHIMCACHE_EXE")
@@ -1751,7 +1752,7 @@ class EZToolRunner:
                 target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".evtx" for f in target.rglob("*")):
-            print("[EZToolRunner][EvtxECmd] No .evtx files found. Skipping.")
+            self._log("[EvtxECmd] No .evtx files found. Skipping.")
             return {}
 
         evtx_exe = self._find_ez_binary_with_fallback("EvtxECmd.exe", "WFT_EZ_EVTXECMD_EXE")
@@ -1776,7 +1777,7 @@ class EZToolRunner:
                 register_evtx_granular_views(conn, case_id=self.case_id)
                 sync_granular_artifacts(conn, case_id=self.case_id)
         except Exception as ex:
-            print(f"[EZToolRunner] Warning registering evtx views: {ex}")
+            self._log(f"Warning registering evtx views: {ex}")
         return res
 
     # =========================================================================
@@ -1821,7 +1822,7 @@ class EZToolRunner:
                     break
 
         if not targets:
-            print("[EZToolRunner][MFTECmd:$MFT] $MFT file not found. Skipping.")
+            self._log("[MFTECmd:$MFT] $MFT file not found. Skipping.")
             return {}
 
         mftecmd_exe = self._find_ez_binary_with_fallback("MFTECmd.exe", "WFT_EZ_MFTECMD_EXE")
@@ -1887,7 +1888,7 @@ class EZToolRunner:
                     break
 
         if not targets:
-            print("[EZToolRunner][MFTECmd:$J] USN journal ($J) file not found. Skipping.")
+            self._log("[MFTECmd:$J] USN journal ($J) file not found. Skipping.")
             return {}
 
         valid_targets: List[Path] = []
@@ -1898,7 +1899,7 @@ class EZToolRunner:
                     with open(target, "rb") as test_f:
                         head = test_f.read(512)
                         if head and all(b == 0 for b in head):
-                            print(f"[EZToolRunner][MFTECmd:$J] Sparse zero-filled $J detected ({target.name}). Skipping.")
+                            self._log(f"[MFTECmd:$J] Sparse zero-filled $J detected ({target.name}). Skipping.")
                             continue
                 except Exception:
                     pass
@@ -1959,7 +1960,7 @@ class EZToolRunner:
                 target = self.staging_dir
 
         if target.is_dir() and not any(f.is_file() and f.suffix.lower() == ".lnk" for f in target.rglob("*")):
-            print("[EZToolRunner][LECmd] No .lnk shortcut files found. Skipping.")
+            self._log("[LECmd] No .lnk shortcut files found. Skipping.")
             return {}
 
         lecmd_exe = self._find_ez_binary_with_fallback("LECmd.exe", "WFT_EZ_LECMD_EXE")
@@ -2049,7 +2050,7 @@ class EZToolRunner:
                     unique_jls.append(p.resolve())
 
         if not unique_jls:
-            print("[EZToolRunner][JLECmd] No JumpList files found. Skipping.")
+            self._log("[JLECmd] No JumpList files found. Skipping.")
             return {}
 
         jlecmd_exe = self._find_ez_binary_with_fallback("JLECmd.exe", "WFT_EZ_JLECMD_EXE")
@@ -2095,7 +2096,7 @@ class EZToolRunner:
                 target = self.staging_dir
 
         if not any(_is_hive_candidate(p) for p in (target.rglob("*") if target.is_dir() else [target])):
-            print("[EZToolRunner][SBECmd] No registry hives found for ShellBags. Skipping.")
+            self._log("[SBECmd] No registry hives found for ShellBags. Skipping.")
             return {}
 
         sbecmd_exe = self._find_ez_binary_with_fallback("SBECmd.exe", "WFT_EZ_SBECMD_EXE")
@@ -2133,7 +2134,7 @@ class EZToolRunner:
                 target = self.staging_dir
 
         if not any(_is_hive_candidate(p) for p in (target.rglob("*") if target.is_dir() else [target])):
-            print("[EZToolRunner][RECmd] No registry hives found. Skipping.")
+            self._log("[RECmd] No registry hives found. Skipping.")
             return {}
 
         recmd_exe = self._find_ez_binary_with_fallback("RECmd.exe", "WFT_EZ_RECMD_EXE")
@@ -2210,7 +2211,7 @@ class EZToolRunner:
                     break
 
         if target_srudb is None or not target_srudb.exists():
-            print("[EZToolRunner][SrumECmd] SRUDB.dat not found. Skipping.")
+            self._log("[SrumECmd] SRUDB.dat not found. Skipping.")
             return {}
 
         target_software = Path(software_hive).resolve() if software_hive else None
@@ -2326,7 +2327,7 @@ class EZToolRunner:
                                 targets.append(f.resolve())
 
         if not targets:
-            print("[EZToolRunner][WxTCmd] ActivitiesCache.db not found. Skipping.")
+            self._log("[WxTCmd] ActivitiesCache.db not found. Skipping.")
             with DuckDBManager.get_lock(self.case_id):
                 log_processing_event(
                     case_id=self.case_id,
@@ -2415,7 +2416,7 @@ class EZToolRunner:
             has_files = True
 
         if not has_files:
-            print("[EZToolRunner][RBCmd] No Recycle Bin files found. Skipping.")
+            self._log("[RBCmd] No Recycle Bin files found. Skipping.")
             return {"raw_rbcmd": 0}
 
         rbcmd_exe = self._find_ez_binary_with_fallback("RBCmd.exe", "WFT_EZ_RBCMD_EXE")
@@ -2501,7 +2502,7 @@ class EZToolRunner:
             _collect_from(self.staging_dir, recursive=False)
 
         if not unique_dbs:
-            print("[EZToolRunner][SQLECmd] No SQLite3 databases found in staging. Skipping.")
+            self._log("[SQLECmd] No SQLite3 databases found in staging. Skipping.")
             return {}
 
         sqlecmd_exe = self._find_ez_binary_with_fallback("SQLECmd.exe", "WFT_EZ_SQLECMD_EXE")
@@ -2665,7 +2666,7 @@ class EZToolRunner:
                     break
 
         if target is None or not target.exists():
-            print("[EZToolRunner][RecentFileCacheParser] RecentFileCache.bcf not found. Skipping.")
+            self._log("[RecentFileCacheParser] RecentFileCache.bcf not found. Skipping.")
             return {}
 
         try:
@@ -2726,7 +2727,7 @@ class EZToolRunner:
                         break
 
         if target is None or not target.exists():
-            print("[EZToolRunner][SumECmd] SUM database directory not found. Skipping.")
+            self._log("[SumECmd] SUM database directory not found. Skipping.")
             with DuckDBManager.get_lock(self.case_id):
                 log_processing_event(
                     case_id=self.case_id,
@@ -3162,7 +3163,6 @@ class EZToolRunner:
                         input_dir: Path,
                         fmt: str = "jsonl",
                         nocopy: bool = True,
-                        skip_cache: bool = False,
                     ) -> List[str]:
                         c = base_cmd + [
                             "-i",
@@ -3178,19 +3178,20 @@ class EZToolRunner:
                         ]
                         if nocopy:
                             c.append("--nocopy")
-                        if skip_cache:
-                            c.extend(["--skip", "cache"])
                         if is_legacy_muon_brave:
                             c.extend(["-b", "Brave"])
                         return c
 
                     use_nocopy = True
-                    cmd = _build_hs_cmd(
-                        active_prof_dir,
-                        fmt="jsonl",
-                        nocopy=use_nocopy,
-                        skip_cache=use_nocache_upfront,
-                    )
+                    # NOTE: `--skip cache` was removed: hindsight v2024.10+ rejects it
+                    # ("unrecognized arguments"), wasting a full run per broken profile.
+                    # Broken Chromium caches are handled by rebuilding the profile copy
+                    # without its cache directories and running against that instead.
+                    if use_nocache_upfront:
+                        active_prof_dir = self._build_nocache_profile_dir(
+                            prof_dir, worker_tmp / "profile_nocache"
+                        )
+                    cmd = _build_hs_cmd(active_prof_dir, fmt="jsonl", nocopy=use_nocopy)
 
                     # CRITICAL M1 RUNTIME CONTRACT: ALWAYS pass cwd=self.hindsight_out_dir
                     proc_hs = self._execute_subprocess(
@@ -3205,11 +3206,12 @@ class EZToolRunner:
                     # Compatibility fallback if an older hindsight build does not recognize --nocopy or --skip
                     if proc_hs.returncode != 0 and "unrecognized arguments" in hs_stderr.lower():
                         use_nocopy = False
-                        if use_nocache_upfront:
+                        if not active_prof_dir.exists():
+                            worker_tmp.mkdir(parents=True, exist_ok=True)
                             active_prof_dir = self._build_nocache_profile_dir(
-                                prof_dir, worker_tmp / "profile_nocache"
+                                prof_dir, worker_tmp / f"profile_nocache_{uuid.uuid4().hex[:6]}"
                             )
-                        cmd = _build_hs_cmd(active_prof_dir, fmt="jsonl", nocopy=False, skip_cache=False)
+                        cmd = _build_hs_cmd(active_prof_dir, fmt="jsonl", nocopy=False)
                         proc_hs = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd,
@@ -3236,9 +3238,13 @@ class EZToolRunner:
                             )
                         )
                     ):
-                        cmd_nocache = _build_hs_cmd(
-                            prof_dir, fmt="jsonl", nocopy=use_nocopy, skip_cache=True
+                        # Corrupt Chromium cache: rerun against a rebuilt profile copy with
+                        # all cache directories stripped (replaces the removed --skip cache).
+                        worker_tmp.mkdir(parents=True, exist_ok=True)
+                        active_prof_dir = self._build_nocache_profile_dir(
+                            prof_dir, worker_tmp / f"profile_nocache_{uuid.uuid4().hex[:6]}"
                         )
+                        cmd_nocache = _build_hs_cmd(active_prof_dir, fmt="jsonl", nocopy=use_nocopy)
                         proc_hs = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd_nocache,
@@ -3248,22 +3254,6 @@ class EZToolRunner:
                             log_to_db=False,
                         )
                         hs_stderr = proc_hs.stderr or ""
-                        if proc_hs.returncode != 0 and "unrecognized arguments" in hs_stderr.lower():
-                            active_prof_dir = self._build_nocache_profile_dir(
-                                prof_dir, worker_tmp / "profile_nocache"
-                            )
-                            cmd_nocache = _build_hs_cmd(
-                                active_prof_dir, fmt="jsonl", nocopy=use_nocopy, skip_cache=False
-                            )
-                            proc_hs = self._execute_subprocess(
-                                f"Hindsight:{profile_label}",
-                                cmd_nocache,
-                                timeout=None,
-                                cwd=self.hindsight_out_dir,
-                                extra_env=extra_env,
-                                log_to_db=False,
-                            )
-                            hs_stderr = proc_hs.stderr or ""
                         has_jsonl = jsonl_path.is_file() and jsonl_path.stat().st_size > 0
                         cmd = cmd_nocache
 
@@ -3272,11 +3262,18 @@ class EZToolRunner:
                     if (proc_hs.returncode != 0 or not has_jsonl) and (
                         "KeyError: 'value'" in hs_stderr or "generate_jsonl" in hs_stderr or "write_jsonl" in hs_stderr
                     ):
+                        # hindsight purges --temp_dir when a run ends, which can delete a
+                        # rebuilt nocache copy; restore the input dir before retrying or
+                        # the retry dies with WinError 3 (path not found).
+                        if not active_prof_dir.exists():
+                            worker_tmp.mkdir(parents=True, exist_ok=True)
+                            active_prof_dir = self._build_nocache_profile_dir(
+                                prof_dir, worker_tmp / f"profile_nocache_{uuid.uuid4().hex[:6]}"
+                            )
                         cmd_sqlite = _build_hs_cmd(
                             active_prof_dir,
                             fmt="sqlite",
                             nocopy=use_nocopy,
-                            skip_cache=use_nocache_upfront and active_prof_dir == prof_dir,
                         )
                         proc_sq = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
@@ -3487,15 +3484,18 @@ class EZToolRunner:
                     cursor.execute("DELETE FROM raw_hindsight;")
 
                     if numbered_rows:
-                        cursor.executemany(
-                            """
-                            INSERT INTO raw_hindsight (
-                                _row_id, timestamp_utc, browser, profile, record_type,
-                                url, title, value, interpretation, source_path, extra_json
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                            """,
-                            numbered_rows,
-                        )
+                        # Chunked inserts keep peak memory bounded on large browser
+                        # captures (millions of rows) instead of one giant executemany.
+                        for chunk_start in range(0, len(numbered_rows), 5000):
+                            cursor.executemany(
+                                """
+                                INSERT INTO raw_hindsight (
+                                    _row_id, timestamp_utc, browser, profile, record_type,
+                                    url, title, value, interpretation, source_path, extra_json
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                                """,
+                                numbered_rows[chunk_start : chunk_start + 5000],
+                            )
 
                     cursor.execute(
                         "DELETE FROM artifact_registry WHERE table_name = 'raw_hindsight' AND artifact_id != 'web_hindsight';"
@@ -3563,9 +3563,9 @@ class EZToolRunner:
             else None
         )
 
-        print(
-            f"\n{'='*70}\n[EZToolRunner] Starting parallel run_all for case: '{self.case_id}' "
-            f"(max_workers={effective_workers}, enable_hindsight={enable_hindsight})\n{'='*70}"
+        self._log(
+            f"Starting parallel run_all for case: '{self.case_id}' "
+            f"(max_workers={effective_workers}, enable_hindsight={enable_hindsight})"
         )
         all_results: Dict[str, int] = {}
 
@@ -3660,8 +3660,8 @@ class EZToolRunner:
                                 error_message=str(ex)[:1000],
                             )
 
-        print(f"\n[EZToolRunner] run_all complete. Total tables populated: {len(all_results)}")
+        self._log(f"run_all complete. Total tables populated: {len(all_results)}")
         for tbl, count in all_results.items():
-            print(f"  -> {tbl}: {count} rows")
+            self._log(f"  -> {tbl}: {count} rows")
 
         return all_results

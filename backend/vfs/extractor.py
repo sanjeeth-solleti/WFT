@@ -1685,7 +1685,7 @@ class EvidenceExtractor:
     # =========================================================================
 
     def _log(self, message: str, level: str = "INFO") -> None:
-        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s*UTC)?\]\s*", "", message).strip()
+        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s+(?:IST|UTC))?\]\s*", "", message).strip()
         with self._log_lock:
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return

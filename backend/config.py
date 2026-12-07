@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -114,6 +115,33 @@ def wft_log_tz_label() -> str:
 
 def wft_log_ts(fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
     return f"{wft_log_now().strftime(fmt)} {wft_log_tz_label()}"
+
+
+_PRINT_LOCK = threading.Lock()
+
+
+def wft_print_line(line: str) -> None:
+    """Writes exactly one console line atomically.
+
+    Backend stdout is piped to logs/wft_runtime.log by the launcher; plain print()
+    from many worker threads lets the string and its newline interleave with other
+    threads' output, tearing lines together. A single write under a process-wide
+    lock keeps every log line intact.
+    """
+    text = (line or "").rstrip("\n") + "\n"
+    with _PRINT_LOCK:
+        try:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        except UnicodeEncodeError:
+            try:
+                enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+                sys.stdout.write(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+                sys.stdout.flush()
+            except Exception:
+                pass
+        except (ValueError, OSError, Exception):
+            pass
 
 
 def get_env_file() -> Path:

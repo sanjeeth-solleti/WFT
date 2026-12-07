@@ -24,6 +24,7 @@ from backend.config import (
     get_case_dir,
     register_case_dir,
     wft_log_ts,
+    wft_print_line,
 )
 from backend.db.engine import (
     DuckDBManager,
@@ -503,20 +504,20 @@ class ProcessingPipeline:
 
     def _log(self, message: str, level: str = "INFO") -> None:
         """Append timestamped logs to the case processing log file and console."""
-        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\s*", "", message).strip()
+        norm_msg = re.sub(r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\s+(?:IST|UTC))?\]\s*", "", message).strip()
         with getattr(self, "_log_lock", threading.Lock()):
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return
             self._last_log_msg = norm_msg
         ts = wft_log_ts()
-        print(f"[{ts}] [{level}] [Pipeline] {message}")
+        wft_print_line(f"[{ts}] [{level}] [Pipeline] {message}")
         if self.log_file and not DuckDBManager.is_case_deleted(self.case_id):
             try:
                 if self.log_file.parent.exists():
                     with open(self.log_file, "a", encoding="utf-8") as f:
                         f.write(f"[{ts}] [{level}] {message}\n")
             except OSError as log_os_err:
-                print(f"[{ts}] [WARNING] [Pipeline] Could not write to log file {self.log_file}: {log_os_err}")
+                wft_print_line(f"[{ts}] [WARNING] [Pipeline] Could not write to log file {self.log_file}: {log_os_err}")
 
     def _record_stage_telemetry(
         self,

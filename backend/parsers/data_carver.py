@@ -244,6 +244,11 @@ class _ThreadSafeStream:
         self._shared_fh: Any = None
         self._shared_target: Any = None
         self._shared_lock = threading.Lock()
+        # libewf is not safe for concurrent C-level reads even across separate
+        # pyewf handles on the same E01: parallel reads crashed the whole backend
+        # process with an access violation (faulthandler showed 20+ threads inside
+        # read_buffer_at_offset). Serialize all EWF reads through this lock.
+        self._ewf_read_lock = threading.Lock()
         self._ewf_segments: Optional[List[str]] = None
         self.size: int = 0
         self._init_stream()
@@ -325,7 +330,8 @@ class _ThreadSafeStream:
             if h is None:
                 return b""
             if self._ewf_segments is not None:
-                return h.read_buffer_at_offset(to_read, offset)
+                with self._ewf_read_lock:
+                    return h.read_buffer_at_offset(to_read, offset)
 
             h.seek(offset, io.SEEK_SET)
             return h.read(to_read)

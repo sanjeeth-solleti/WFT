@@ -1674,6 +1674,47 @@ def process_case(
                 _running_cases.discard(case_id)
 
 
+def _fmt_log_timestamp_display(value):
+    """Render processing_logs timestamps in the UI log timezone (IST by default).
+
+    Timestamps are stored in UTC; the Process tab should display them in
+    WFT_LOG_TZ (default Asia/Kolkata / IST). Stored/evidence data stays UTC.
+    """
+    if value in (None, ""):
+        return value
+    try:
+        from backend.config import wft_log_tz_label
+        if str(wft_log_tz_label()).upper() == "UTC":
+            return value
+    except Exception:
+        pass
+    try:
+        if isinstance(value, datetime):
+            dt = value
+        else:
+            s = str(value).strip().replace("T", " ")
+            if s.endswith("Z"):
+                s = s[:-1]
+            s = s.split("+")[0]
+            core = s[:26]
+            dt = (
+                datetime.strptime(core, "%Y-%m-%d %H:%M:%S.%f")
+                if "." in core
+                else datetime.strptime(core[:19], "%Y-%m-%d %H:%M:%S")
+            )
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d %H:%M:%S") + " IST"
+    except Exception:
+        return value
+
+
+def _displayize_log_rows(logs_list: List[Dict[str, Any]]) -> None:
+    for _r in logs_list:
+        if isinstance(_r, dict) and _r.get("timestamp_utc"):
+            _r["timestamp_utc"] = _fmt_log_timestamp_display(_r["timestamp_utc"])
+
+
 @app.get("/api/cases/{case_id}/status", summary="Get case processing status and audit logs")
 def get_case_status(case_id: str) -> Dict[str, Any]:
     status_info = get_job_status(case_id)
@@ -1709,6 +1750,7 @@ def get_case_status(case_id: str) -> Dict[str, Any]:
                     "error_message",
                 ]
                 logs_list = serialize_rows(log_cols, raw_logs)
+                _displayize_log_rows(logs_list)
                 try:
                     for mk, mv in cursor.execute("SELECT key, value FROM case_metadata;").fetchall():
                         if mk is not None and mv is not None:
@@ -1772,6 +1814,7 @@ def get_case_logs(case_id: str, limit: int = Query(5000, ge=1, le=50000), offset
             "error_message",
         ]
         logs_list = serialize_rows(log_cols, raw_logs)
+        _displayize_log_rows(logs_list)
         return {
             "case_id": case_id,
             "logs": logs_list,
