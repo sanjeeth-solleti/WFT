@@ -87,6 +87,7 @@ from backend.config import (
     get_case_log_file,
     get_case_staging_dir,
     register_case_dir,
+    wft_log_ts,
 )
 from backend.db.engine import DuckDBManager, log_processing_event
 
@@ -1689,7 +1690,7 @@ class EvidenceExtractor:
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return
             self._last_log_msg = norm_msg
-            timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            timestamp = wft_log_ts()
             formatted = f"[{timestamp}] [EvidenceExtractor] [{level}] {message}"
             try:
                 with open(self.log_file, "a", encoding="utf-8", errors="replace") as f:

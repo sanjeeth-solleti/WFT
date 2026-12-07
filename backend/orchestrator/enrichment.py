@@ -449,7 +449,8 @@ class FileEnrichmentEngine:
     )
 
     def _log(self, message: str, level: str = "INFO") -> None:
-        print(f"[{level}] [FileEnrichmentEngine] {message}")
+        from backend.config import wft_log_ts
+        print(f"[{wft_log_ts()}] [{level}] [FileEnrichmentEngine] {message}")
 
     def __init__(
         self,

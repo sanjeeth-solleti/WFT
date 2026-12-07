@@ -234,7 +234,7 @@ class EZToolRunner:
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return
             self._last_log_msg = norm_msg
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        ts = wft_config.wft_log_ts()
         print(f"[{ts}] [{level}] [EZToolRunner] {message}")
         try:
             if getattr(self, "log_file", None):
@@ -419,7 +419,7 @@ class EZToolRunner:
             print(f"--- stderr ({module_name}) ---\n{raw_stderr[:1000]}")
 
         log_entry = (
-            f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [{module_name}] ExitCode={proc.returncode} "
+            f"[{wft_config.wft_log_ts()}] [{module_name}] ExitCode={proc.returncode} "
             f"Duration={duration_ms}ms | Cmd: {cmd_str}\n"
         )
         if proc.stdout and proc.stdout.strip():

@@ -23,7 +23,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -139,6 +139,26 @@ LOGS_DIR = get_runtime_log_dir()
 LOG_FILE = LOGS_DIR / "wft_runtime.log"
 LAUNCHER_PID_FILE = LOGS_DIR / "wft_launcher.pid"
 
+# Human-readable log timestamps are written in IST (UTC+05:30, no DST) by
+# default. Set WFT_LOG_TZ=UTC to restore UTC-stamped logs.
+_IST_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+
+def _log_tz_utc_requested() -> bool:
+    return os.environ.get("WFT_LOG_TZ", "").strip().upper() in ("UTC", "Z")
+
+
+def wft_log_now() -> datetime:
+    return datetime.now(timezone.utc) if _log_tz_utc_requested() else datetime.now(_IST_TZ)
+
+
+def wft_log_tz_label() -> str:
+    return "UTC" if _log_tz_utc_requested() else "IST"
+
+
+def wft_log_ts(fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    return f"{wft_log_now().strftime(fmt)} {wft_log_tz_label()}"
+
 # Circular in-memory buffer of recent logs for error reporting
 LOG_BUFFER = collections.deque(maxlen=200)
 _log_lock = threading.Lock()
@@ -152,7 +172,7 @@ def write_log(msg: str, tag: str = "LAUNCHER") -> None:
     Thread-safe logger writing timestamped lines to wft_runtime.log
     and appending to the in-memory circular buffer.
     """
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ts = wft_log_ts()
     formatted = f"[{ts}] [{tag}] {msg}\n"
     with _log_lock:
         LOG_BUFFER.append(formatted.strip())
@@ -197,6 +217,97 @@ def get_recent_log_lines(n: int = 35) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Exit Code Crash Classification (Windows NTSTATUS)
+# ---------------------------------------------------------------------------
+NTSTATUS_CODES = {
+    0xC0000005: "STATUS_ACCESS_VIOLATION",
+    0xC00000FD: "STATUS_STACK_OVERFLOW",
+    0xC0000409: "STATUS_STACK_BUFFER_OVERRUN",
+    0xC0000374: "STATUS_HEAP_CORRUPTION",
+    0xC000013A: "STATUS_CONTROL_C_EXIT",
+}
+
+UI_CLOSE_MARKER = "UI window close requested"
+
+
+def is_crash_exit_code(code: Optional[int]) -> bool:
+    """
+    True when an exit code is a native fault (NTSTATUS failure, e.g. 0xC0000005
+    access violation) rather than a normal application close. Windows reports
+    NT failure codes as unsigned 32-bit values (>= 0x80000000).
+    """
+    if code is None:
+        return False
+    return code >= 0x80000000
+
+
+def describe_exit_code(code: Optional[int]) -> str:
+    """Human-readable exit code, e.g. '3221225477 / 0xC0000005 (STATUS_ACCESS_VIOLATION)'."""
+    if code is None:
+        return "unknown"
+    name = NTSTATUS_CODES.get(code)
+    suffix = f" ({name})" if name else ""
+    if code >= 0x80000000:
+        return f"{code} / 0x{code:08X}{suffix}"
+    return f"{code}{suffix}"
+
+
+def _ui_closed_gracefully_recently(max_age_seconds: float = 90.0) -> bool:
+    """
+    Detects whether the desktop window logged a graceful close request shortly
+    before its process exited. Distinguishes a QtWebEngine teardown crash after
+    a genuine user close from a window that crashed entirely on its own.
+    """
+    try:
+        if not LOG_FILE.exists():
+            return False
+        now = wft_log_now()
+        with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        for ln in reversed(lines[-120:]):
+            if UI_CLOSE_MARKER in ln:
+                try:
+                    ts_str = ln.split("]")[0].lstrip("[").strip()
+                    for tz_sfx in (" IST", " UTC"):
+                        if ts_str.endswith(tz_sfx):
+                            ts_str = ts_str[: -len(tz_sfx)].strip()
+                            break
+                    ts = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+                    ts = ts.replace(tzinfo=now.tzinfo)
+                    if abs((now - ts).total_seconds()) <= max_age_seconds:
+                        return True
+                except ValueError:
+                    continue
+        return False
+    except Exception:
+        return False
+
+
+def _open_ui_log_handle():
+    """Append-mode handle so the desktop window process's stdout/stderr land in wft_runtime.log."""
+    try:
+        return open(LOG_FILE, "a", encoding="utf-8", buffering=1, errors="replace")
+    except Exception:
+        return None
+
+
+def _close_proc_log_fh(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    fh = getattr(proc, "_wft_log_fh", None)
+    if fh is not None:
+        try:
+            if not fh.closed:
+                fh.close()
+        except Exception:
+            pass
+        try:
+            delattr(proc, "_wft_log_fh")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Native Windows Error Dialog (Tkinter with Win32 MessageBoxW Fallback)
 # ---------------------------------------------------------------------------
 def show_native_error_dialog(
@@ -230,7 +341,7 @@ def show_native_error_dialog(
 
     full_report = (
         f"=== WINDOWS FORENSIC TOOLKIT (WFT) RUNTIME ERROR REPORT ===\n"
-        f"Timestamp: {datetime.now().isoformat()}\n"
+        f"Timestamp: {wft_log_ts()}\n"
         f"Headline:  {headline}\n"
         f"Details:   {details}\n"
         f"BaseDir:   {BASE_DIR}\n\n"
@@ -724,7 +835,7 @@ def ensure_first_run_bootstrap(base_dir: Optional[Path] = None, force: bool = Fa
         return False, 1
 
     batch_lines: List[str] = []
-    ts_boot = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ts_boot = wft_log_ts()
     if proc.stdout:
         for ln in proc.stdout.splitlines():
             s_ln = ln.strip()
@@ -756,7 +867,7 @@ def ensure_first_run_bootstrap(base_dir: Optional[Path] = None, force: bool = Fa
         try:
             state_dir.mkdir(parents=True, exist_ok=True)
             marker_file.write_text(
-                f"Setup completed at: {datetime.utcnow().isoformat()}Z\n",
+                f"Setup completed at: {wft_log_now().isoformat()} {wft_log_tz_label()}\n",
                 encoding="utf-8",
             )
         except OSError as ex:
@@ -927,16 +1038,39 @@ def run_native_qt_window(url: str) -> int:
             except Exception:
                 pass
 
-        from PySide6.QtCore import QUrl, Qt
+        # Hardware GPU compositing can trigger GLES3/GLES2 context virtualization
+        # errors and access-violation crashes (0xC0000005) in QtWebEngine on Windows.
+        # Use ANGLE SwiftShader software rendering over D3D11 RHI by default
+        # (clean zero-error startup); opt back into hardware GPU with WFT_ENABLE_GPU=1.
+        gpu_disabled = os.environ.get("WFT_ENABLE_GPU", "").strip() != "1"
+        if gpu_disabled:
+            os.environ.setdefault("QSG_RHI_BACKEND", "d3d11")
+            existing_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
+            parts = [fl for fl in (existing_flags.split() if existing_flags else []) if fl != "--disable-gpu"]
+            for fl in (
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+                "--disable-gpu-compositing",
+            ):
+                if fl not in parts:
+                    parts.append(fl)
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(parts)
+
+        from PySide6.QtCore import QCoreApplication, QUrl, Qt, QTimer
         from PySide6.QtGui import QColor, QIcon
         from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
 
-        app = QApplication(sys.argv)
+        QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
+        app = QApplication([sys.argv[0]])
         app.setApplicationName("Windows Forensic Toolkit (WFT)")
         app.setApplicationDisplayName("Windows Forensic Toolkit (WFT)")
         app.setOrganizationName("Windows Forensic Toolkit")
+        app.aboutToQuit.connect(
+            lambda: write_log("UI window close requested; tearing down web view gracefully...", tag="LAUNCHER")
+        )
 
         icon_path = get_base_dir() / "assets" / "wft.ico"
         if icon_path.is_file():
@@ -987,10 +1121,31 @@ def run_native_qt_window(url: str) -> int:
 
         profile.downloadRequested.connect(_on_download_requested)
 
+        def _on_render_process_terminated(status, exit_code):
+            write_log(
+                f"UI renderer process terminated (status={status}, code={exit_code}); reloading UI page...",
+                tag="WARN",
+            )
+            QTimer.singleShot(1000, view.reload)
+
+        view.page().renderProcessTerminated.connect(_on_render_process_terminated)
+
         view.setUrl(QUrl(url))
         win.setCentralWidget(view)
         win.show()
-        return int(app.exec())
+        exit_code = int(app.exec())
+
+        # Destroy web-engine objects while the event loop can still flush deferred
+        # deletions; tearing QtWebEngine down during interpreter shutdown is a known
+        # source of 0xC0000005 crashes on window close.
+        try:
+            view.setPage(None)
+            view.deleteLater()
+            win.deleteLater()
+            app.processEvents()
+        except Exception:
+            pass
+        return exit_code
     except Exception as ex:
         write_log(f"Native QtWebEngine window initialization failed: {ex}", tag="WARN")
         return 2
@@ -1023,10 +1178,19 @@ def launch_desktop_window(url: str) -> Optional[subprocess.Popen]:
             else:
                 py_bin = os.environ.get("WFT_PYTHON_EXE", "").strip() or sys.executable
                 native_cmd = [py_bin, str(Path(__file__).resolve()), "--native-ui", url]
-            proc = subprocess.Popen(
-                native_cmd,
-                cwd=str(get_base_dir()),
-            )
+            ui_log_fh = _open_ui_log_handle()
+            popen_kwargs = {"cwd": str(get_base_dir())}
+            if ui_log_fh is not None:
+                popen_kwargs["stdout"] = ui_log_fh
+                popen_kwargs["stderr"] = ui_log_fh
+            if sys.platform == "win32":
+                # NOTE: no STARTUPINFO/wShowWindow here -- SW_HIDE would make
+                # Qt create its first top-level window hidden (invisible app).
+                # CREATE_NO_WINDOW only suppresses the spawned console window
+                # and does not affect GUI windows.
+                popen_kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            proc = subprocess.Popen(native_cmd, **popen_kwargs)
+            proc._wft_log_fh = ui_log_fh
             time.sleep(0.8)
             if proc.poll() is None:
                 write_log("Native Windows Forensic Toolkit (WFT) QtWebEngine desktop window launched.", tag="LAUNCHER")
@@ -1356,6 +1520,7 @@ def main() -> None:
         if ui_proc and ui_proc.poll() is None:
             write_log(f"Terminating UI Process PID {ui_proc.pid}...", tag="SHUTDOWN")
             kill_process_tree(ui_proc.pid)
+        _close_proc_log_fh(ui_proc)
         for port in [api_port, 5173]:
             for pid in get_port_pids(port, listening_only=False):
                 if pid != os.getpid():
@@ -1568,6 +1733,7 @@ def main() -> None:
     write_log("Entering background crash watchdog loop...", tag="WATCHDOG")
     backend_restart_count = 0
     backend_crash_timestamps = collections.deque(maxlen=10)
+    ui_crash_timestamps = collections.deque(maxlen=10)
 
     try:
         while True:
@@ -1578,12 +1744,50 @@ def main() -> None:
                 if ui_code is not None:
                     elapsed_ui = time.time() - ui_launch_ts
                     exit_on_close = os.environ.get("WFT_EXIT_ON_UI_CLOSE", "1").strip() != "0"
+                    _close_proc_log_fh(ui_proc)
+                    ui_crashed = is_crash_exit_code(ui_code)
+                    graceful_ui_close = _ui_closed_gracefully_recently()
                     if ui_code == 0 and elapsed_ui < 2.0:
                         write_log(
                             f"Browser launcher process completed/delegated ({elapsed_ui:.2f}s); keeping FastAPI backend alive.",
                             tag="WATCHDOG",
                         )
                         ui_proc = None
+                    elif ui_crashed and elapsed_ui >= 2.5 and not graceful_ui_close:
+                        # The desktop window process died from an access violation or
+                        # similar abnormal termination. This is NOT a user close: keep
+                        # the backend (and any running analysis) alive and relaunch the
+                        # window instead of tearing the whole session down.
+                        ui_crash_timestamps.append(time.time())
+                        write_log(
+                            f"CRASH: Desktop UI window process crashed after {elapsed_ui:.1f}s "
+                            f"(exit code: {describe_exit_code(ui_code)}). This is an abnormal termination, "
+                            f"not a user close; backend and running analysis remain alive.",
+                            tag="WATCHDOG",
+                        )
+                        now = time.time()
+                        recent_ui_crashes = [t for t in ui_crash_timestamps if (now - t) <= 600.0]
+                        if len(recent_ui_crashes) >= 5:
+                            err_msg = (
+                                f"Desktop UI window process crashed {len(recent_ui_crashes)} times within 10 minutes "
+                                f"(last exit code: {describe_exit_code(ui_code)}). Halting automatic window relaunch."
+                            )
+                            write_log(err_msg, tag="FATAL")
+                            cleanup_children()
+                            show_native_error_dialog(
+                                title="Windows Forensic Toolkit (WFT) - Desktop UI Crash Loop",
+                                headline=f"Desktop Window Crashed Repeatedly (Exit Code: {ui_code})",
+                                details=err_msg,
+                            )
+                            sys.exit(ui_code if 0 < ui_code < 2**31 else 1)
+                        time.sleep(1.0)
+                        ui_launch_ts = time.time()
+                        ui_proc = launch_desktop_window(target_ui_url)
+                        if ui_proc is None:
+                            write_log(
+                                f"Automatic UI relaunch failed; session stays alive and the UI can be reopened at {target_ui_url}",
+                                tag="WARN",
+                            )
                     elif ui_code != 0 and elapsed_ui < 2.5:
                         write_log(
                             f"Desktop UI process exited prematurely with code {ui_code} ({elapsed_ui:.2f}s). "
@@ -1599,11 +1803,22 @@ def main() -> None:
                             write_log(f"webbrowser fallback error: {wb_err}", tag="WARN")
                         ui_proc = None
                     elif exit_on_close:
-                        write_log(
-                            f"Desktop application window closed by user (exit code: {ui_code}, open {elapsed_ui:.1f}s). "
-                            f"Terminating all WFT background services and releasing database locks...",
-                            tag="SHUTDOWN",
-                        )
+                        if ui_crashed:
+                            close_reason = (
+                                f"Desktop application window closed by user (exit code: {describe_exit_code(ui_code)} - crash during window teardown, "
+                                f"open {elapsed_ui:.1f}s). Terminating all WFT background services and releasing database locks..."
+                            )
+                        elif ui_code == 0:
+                            close_reason = (
+                                f"Desktop application window closed by user (exit code: 0, "
+                                f"open {elapsed_ui:.1f}s). Terminating all WFT background services and releasing database locks..."
+                            )
+                        else:
+                            close_reason = (
+                                f"Desktop application window exited abnormally (exit code: {describe_exit_code(ui_code)}, "
+                                f"open {elapsed_ui:.1f}s). Terminating all WFT background services and releasing database locks..."
+                            )
+                        write_log(close_reason, tag="SHUTDOWN")
                         cleanup_children()
                         sys.exit(0)
                     else:

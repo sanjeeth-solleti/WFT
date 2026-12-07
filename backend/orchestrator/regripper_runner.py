@@ -163,7 +163,8 @@ class RegRipperRunner:
         self._file_log_lock = threading.Lock()
 
     def _default_log(self, msg: str, level: str = "INFO") -> None:
-        print(f"[{level}] [RegRipperRunner] {msg}")
+        from backend.config import wft_log_ts
+        print(f"[{wft_log_ts()}] [{level}] [RegRipperRunner] {msg}")
 
     def _record_processing_log(
         self,
@@ -188,8 +189,9 @@ class RegRipperRunner:
                 [command_executed, exit_code, rows_ingested, duration_ms, status, error_message],
             )
 
+        from backend.config import wft_log_ts
         line = (
-            f"[RegRipper] Status={status} ExitCode={exit_code} "
+            f"[{wft_log_ts()}] [RegRipper] Status={status} ExitCode={exit_code} "
             f"Rows={rows_ingested} Duration={duration_ms}ms | Cmd: {command_executed}"
         )
         if error_message:

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
@@ -92,6 +93,27 @@ def get_runtime_log_dir() -> Path:
 
 LOGS_DIR: Path = get_runtime_log_dir()
 LOG_FILE: Path = LOGS_DIR / "wft_runtime.log"
+
+# Human-readable log timestamps are written in IST (UTC+05:30, no DST) by
+# default. Set WFT_LOG_TZ=UTC to restore UTC-stamped logs. Evidence/database
+# timestamps remain UTC regardless of this setting.
+_IST_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+
+def _log_tz_utc_requested() -> bool:
+    return os.environ.get("WFT_LOG_TZ", "").strip().upper() in ("UTC", "Z")
+
+
+def wft_log_now() -> datetime:
+    return datetime.now(timezone.utc) if _log_tz_utc_requested() else datetime.now(_IST_TZ)
+
+
+def wft_log_tz_label() -> str:
+    return "UTC" if _log_tz_utc_requested() else "IST"
+
+
+def wft_log_ts(fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    return f"{wft_log_now().strftime(fmt)} {wft_log_tz_label()}"
 
 
 def get_env_file() -> Path:

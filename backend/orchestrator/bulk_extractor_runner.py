@@ -953,7 +953,8 @@ class BulkExtractorRunner:
         self._file_log_lock = threading.Lock()
 
     def _default_log(self, msg: str, level: str = "INFO") -> None:
-        print(f"[{level}] [BulkExtractorRunner] {msg}")
+        from backend.config import wft_log_ts
+        print(f"[{wft_log_ts()}] [{level}] [BulkExtractorRunner] {msg}")
 
     def resolve_bulk_extractor_binary(self) -> Optional[Path]:
         """
@@ -1338,8 +1339,9 @@ class BulkExtractorRunner:
             ],
         )
 
+        from backend.config import wft_log_ts
         log_line = (
-            f"[BulkExtractor] Status={status} ExitCode={exit_code} "
+            f"[{wft_log_ts()}] [BulkExtractor] Status={status} ExitCode={exit_code} "
             f"Features={feat_count} Histograms={hist_count} CarvedFiles={carved_count} Duration={duration_ms}ms | Cmd: {command_executed}"
         )
         if error_message:

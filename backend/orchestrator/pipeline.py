@@ -23,6 +23,7 @@ from backend.config import (
     get_case_db_path,
     get_case_dir,
     register_case_dir,
+    wft_log_ts,
 )
 from backend.db.engine import (
     DuckDBManager,
@@ -507,7 +508,7 @@ class ProcessingPipeline:
             if getattr(self, "_last_log_msg", None) == norm_msg:
                 return
             self._last_log_msg = norm_msg
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        ts = wft_log_ts()
         print(f"[{ts}] [{level}] [Pipeline] {message}")
         if self.log_file and not DuckDBManager.is_case_deleted(self.case_id):
             try:
