@@ -718,7 +718,9 @@ def test_bulk_extractor_cli_flags_image_vs_dir_carving_and_worker_clamping(
     res_e01 = runner.run(source_path=e01_file, max_workers=999, enable_carving=False)
     assert res_e01["status"] == "SUCCESS"
     args_e01 = (runner.out_dir / "_recorded_args.txt").read_text(encoding="utf-8").splitlines()
-    assert args_e01[:5] == ["-0", "-q", "-Z", "-j", "32"]
+    # -0/-q removed (progress parsing) + threads auto-tuned to logical core count
+    exp_e01_threads = max(2, min(32, os.cpu_count() or 1))
+    assert args_e01[:3] == ["-Z", "-j", str(exp_e01_threads)]
     assert "-R" not in args_e01
     assert "zip_carved_carve_mode=0" in args_e01
     assert "jpeg_carve_mode=0" in args_e01
@@ -731,7 +733,7 @@ def test_bulk_extractor_cli_flags_image_vs_dir_carving_and_worker_clamping(
     res_dd = runner.run(source_path=dd_file, max_workers=0, enable_carving=True)
     assert res_dd["status"] == "SUCCESS"
     args_dd = (runner.out_dir / "_recorded_args.txt").read_text(encoding="utf-8").splitlines()
-    assert args_dd[:5] == ["-0", "-q", "-Z", "-j", "1"]
+    assert args_dd[:3] == ["-Z", "-j", "2"]  # degenerate request auto-tuned up to 2 workers
     assert "-R" not in args_dd
     for expected_carve in (
         "jpeg_carve_mode=2",
@@ -750,7 +752,7 @@ def test_bulk_extractor_cli_flags_image_vs_dir_carving_and_worker_clamping(
     assert res_dir["status"] == "SUCCESS"
     args_dir = (runner.out_dir / "_recorded_args.txt").read_text(encoding="utf-8").splitlines()
     assert "-R" in args_dir
-    assert args_dir[args_dir.index("-j") + 1] == "12"
+    assert args_dir[args_dir.index("-j") + 1] == str(max(2, min(12, os.cpu_count() or 1)))
     assert not args_dir[-1].endswith("\\")
 
 

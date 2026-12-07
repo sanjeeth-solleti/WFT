@@ -1220,6 +1220,7 @@ class ProcessingPipeline:
         evidence_target: Path,
         should_run_carving: bool,
         workers: int,
+        progress_callback: Optional[Callable[..., None]] = None,
     ) -> Dict[str, Any]:
         """Lazy-import and execute BulkExtractorRunner when opted-in (`F27`)."""
         if not should_run:
@@ -1254,11 +1255,24 @@ class ProcessingPipeline:
                 db_manager=DuckDBManager,
                 log_fn=self._log,
             )
+            def _be_progress_hook(pct: int, msg: str) -> None:
+                # Map bulk_extractor's own 0-100% scan progress onto the case band (70-98%).
+                try:
+                    self._update_status(
+                        "RUNNING",
+                        min(98, 70 + int(max(0, min(100, pct)) * 0.28)),
+                        msg,
+                        progress_callback=progress_callback,
+                    )
+                except Exception:
+                    pass
+
             be_res = _call_with_supported_kwargs(
                 be_runner.run,
                 source_path=evidence_target,
                 max_workers=workers,
                 enable_carving=should_run_carving,
+                progress_hook=_be_progress_hook,
             )
             rows = _extract_row_count(be_res)
             dur = int((time.time() - t0) * 1000)
@@ -1882,6 +1896,7 @@ class ProcessingPipeline:
                     effective_evidence_target,
                     should_run_carving,
                     workers,
+                    progress_callback=progress_callback,
                 )
                 if should_run_bulk_extractor:
                     _advance_step3_progress(4, f"Bulk Extractor completed ({_extract_row_count(be_r)} features)...")

@@ -28,6 +28,7 @@ import {
   FileContentResponse,
 } from '../api/client';
 import { useVerticalResizable, ResizeHandle } from './ResizeHandle';
+import { formatArtifactTimestamp, useDisplayTz } from '../utils/displayTime';
 
 interface DetailsAndHexPaneProps {
   caseId: string;
@@ -69,6 +70,7 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
   width,
 }) => {
   // Preview Tabs: 'hex' | 'media' | 'ocr'
+  useDisplayTz();
   const [previewTab, setPreviewTab] = useState<'hex' | 'media' | 'ocr'>('hex');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -861,12 +863,12 @@ export const DetailsAndHexPane: React.FC<DetailsAndHexPaneProps> = ({
                               {run.timestamp ? (
                                 <>
                                   <span className="font-mono text-[11px] text-ink dark:text-ink select-all truncate">
-                                    {run.timestamp}
+                                    {formatArtifactTimestamp(run.timestamp)}
                                   </span>
                                   <button
                                     onClick={() => handleCopy(`prefetch_run_${run.runNumber}`, run.timestamp)}
                                     className="p-1 rounded hover:bg-sky-200/50 dark:hover:bg-sky-800 text-dim shrink-0 cursor-pointer"
-                                    title={`Copy Run #${run.runNumber} timestamp`}
+                                    title={`Copy Run #${run.runNumber} timestamp (raw UTC value)`}
                                   >
                                     {copiedKey === `prefetch_run_${run.runNumber}` ? (
                                       <Check className="w-3 h-3 text-[#166534] dark:text-emerald-400" />

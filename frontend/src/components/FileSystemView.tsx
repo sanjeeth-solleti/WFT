@@ -34,6 +34,7 @@ import {
 import { ResizeHandle } from './ResizeHandle';
 import { RowContextMenu } from './RowContextMenu';
 import { GlobalFilterState } from './GlobalFilterBar';
+import { formatArtifactTimestamp, useDisplayTz } from '../utils/displayTime';
 
 export interface FileSystemViewProps {
   caseId: string;
@@ -152,6 +153,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
   onClearInitialTargetPath,
   onInspectEntity,
 }) => {
+  useDisplayTz();
   const [leftWidth, setLeftWidth] = useState(290);
   const [topHeightPercent, setTopHeightPercent] = useState(50);
 
@@ -415,7 +417,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
             const ts = sc.creation_time || sc.timestamp_utc || sc.status || 'Snapshot';
             const count = sc.files_staged ?? sc.file_count ?? 0;
             const vPath = sc.staged_prefix || `VSS_${vIdx}`;
-            const vLabel = `VSS #${vIdx} [${ts.replace('T', ' ').replace(/\.\d+$/, '')}] (${count} files)`;
+            const vLabel = `VSS #${vIdx} [${formatArtifactTimestamp(ts).replace(/\.\d+$/, '')}] (${count} files)`;
             return {
               id: `vss_${vIdx}`,
               label: vLabel,
@@ -825,7 +827,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
 
   const formatFtkTimestamp = (ts?: string | null): string => {
     if (!ts) return '';
-    return ts.replace('T', ' ').replace(/\.\d+$/, '');
+    return formatArtifactTimestamp(ts).replace(/\.\d+$/, '');
   };
 
   const renderTreeNode = (node: TreeNode, depth: number = 0) => {

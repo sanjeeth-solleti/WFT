@@ -34,6 +34,7 @@ import {
 import { KeywordManager, StagedKeywordItem } from './KeywordManagerModal';
 import { FileBrowserModal } from './FileBrowserModal';
 import { useResizable, ResizeHandle } from './ResizeHandle';
+import { formatArtifactTimestamp, useDisplayTz } from '../utils/displayTime';
 
 export interface ProcessWizardPersistedState {
   currentStep: number;
@@ -457,6 +458,8 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
   const [logSearch, setLogSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('ALL');
   const [isLogDrawerExpanded, setIsLogDrawerExpanded] = useState(false);
+  const [hideNoData, setHideNoData] = useState(false);
+  const displayTz = useDisplayTz();
   const prevStatusRef = useRef<string | undefined>(persistedState?.statusData?.status);
   const prevCurrentCaseIdRef = useRef<string>(currentCaseId);
   const hasCustomCaseNameRef = useRef<boolean>(hasCustomCaseName);
@@ -876,7 +879,10 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
   };
 
   const logs: ProcessingLog[] = statusData?.logs || [];
+  const isNoDataEntry = (l: ProcessingLog): boolean =>
+    l.status === 'SUCCESS' && (l.rows_ingested || 0) === 0;
   const filteredLogs = logs.filter((l) => {
+    if (hideNoData && isNoDataEntry(l)) return false;
     if (moduleFilter !== 'ALL' && l.status !== moduleFilter) return false;
     if (logSearch) {
       const q = logSearch.toLowerCase();
@@ -888,6 +894,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
     }
     return true;
   });
+  const hiddenNoDataCount = logs.filter(isNoDataEntry).length;
 
   const kpiOk = logs.filter((l) => l.status === 'SUCCESS').length;
   const kpiWarn = logs.filter((l) => l.status === 'WARNING').length;
@@ -1755,7 +1762,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     <div className="flex items-center gap-2 text-xs font-bold text-ink uppercase font-mono">
                       <Activity className="w-4 h-4 text-accent" />
                       <span>Module Execution Status Table</span>
-                      <span className="text-dim font-normal">({filteredLogs.length} events logged)</span>
+                      <span className="text-dim font-normal">({filteredLogs.length} events logged{hideNoData && hiddenNoDataCount > 0 ? `, ${hiddenNoDataCount} no-data hidden` : ''})</span>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1781,6 +1788,19 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                         <option value="ERROR">Errors Only</option>
                         <option value="SKIPPED">Skipped Only</option>
                       </select>
+
+                      <label
+                        className="flex items-center gap-1.5 text-[11px] text-dim cursor-pointer select-none whitespace-nowrap"
+                        title="Hide SUCCESS rows that ingested 0 rows — they mean 'nothing found for this module on this evidence', which is normal, not an error."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={hideNoData}
+                          onChange={(e) => setHideNoData(e.target.checked)}
+                          className="cursor-pointer accent-sky-600"
+                        />
+                        Hide no-data
+                      </label>
 
                       <button
                         type="button"
@@ -1812,7 +1832,7 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                             <th className="py-2 px-3 font-semibold">Status</th>
                             <th className="py-2 px-3 font-semibold">Duration</th>
                             <th className="py-2 px-3 font-semibold">Rows Ingested</th>
-                            <th className="py-2 px-3 font-semibold">Timestamp (UTC)</th>
+                            <th className="py-2 px-3 font-semibold">Timestamp ({displayTz.toUpperCase()})</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-line font-sans">
@@ -1822,8 +1842,13 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                 {log.module_name}
                               </td>
                               <td className="py-2 px-3 font-mono text-dim dark:text-dim max-w-xs">
-                                <div className="truncate" title={log.command_executed}>
-                                  {log.command_executed}
+                                <div
+                                  className="truncate"
+                                  title={log.command_executed}
+                                >
+                                  {log.command_executed.length > 160
+                                    ? `${log.command_executed.slice(0, 160)}…`
+                                    : log.command_executed}
                                 </div>
                                 {log.error_message && (
                                   <div
@@ -1836,8 +1861,15 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                               </td>
                               <td className="py-2 px-3">
                                 <span
+                                  title={
+                                    log.status === 'SUCCESS' && (log.rows_ingested || 0) === 0
+                                      ? 'Completed but ingested 0 rows — nothing found on this evidence. Normal, not an error.'
+                                      : undefined
+                                  }
                                   className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase ${
-                                    log.status === 'SUCCESS'
+                                    log.status === 'SUCCESS' && (log.rows_ingested || 0) === 0
+                                      ? 'bg-slate-100 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700'
+                                      : log.status === 'SUCCESS'
                                       ? 'badge-status-success'
                                       : log.status === 'ERROR' || log.status === 'FAILED'
                                       ? 'badge-status-error'
@@ -1848,17 +1880,23 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                                       : 'badge-status-running'
                                   }`}
                                 >
-                                  {log.status}
+                                  {log.status === 'SUCCESS' && (log.rows_ingested || 0) === 0
+                                    ? 'OK · NO DATA'
+                                    : log.status}
                                 </span>
                               </td>
                               <td className="py-2 px-3 font-mono text-ink dark:text-ink/80">
                                 {formatDurationMs(log.duration_ms)}
                               </td>
-                              <td className="py-2 px-3 font-mono font-bold text-accent">
+                              <td
+                                className={`py-2 px-3 font-mono ${
+                                  log.rows_ingested ? 'font-bold text-accent' : 'text-dim dark:text-dim'
+                                }`}
+                              >
                                 {log.rows_ingested.toLocaleString()}
                               </td>
                               <td className="py-2 px-3 font-mono text-dim text-[11px]">
-                                {log.timestamp_utc ? log.timestamp_utc.slice(11, 19) : ''}
+                                {log.timestamp_utc ? formatArtifactTimestamp(log.timestamp_utc).slice(11) : ''}
                               </td>
                             </tr>
                           ))}

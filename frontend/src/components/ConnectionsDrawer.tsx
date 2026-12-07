@@ -12,6 +12,7 @@ import {
   apiClient,
   ConnectionsResponse,
 } from '../api/client';
+import { formatArtifactTimestampSec } from '../utils/displayTime';
 
 interface ConnectionsDrawerProps {
   caseId: string;
@@ -462,7 +463,7 @@ export const ConnectionsDrawer: React.FC<ConnectionsDrawerProps> = ({
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-semibold text-accent">{occ.artifact_name}</span>
                   <span className="text-dim">
-                    {occ.timestamp_utc ? occ.timestamp_utc.replace('T', ' ').slice(0, 19) : 'No Timestamp'}
+                    {occ.timestamp_utc ? formatArtifactTimestampSec(occ.timestamp_utc) : 'No Timestamp'}
                   </span>
                 </div>
                 <div className="text-ink text-[11px] truncate">

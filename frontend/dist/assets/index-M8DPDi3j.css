@@ -9098,6 +9098,10 @@ video {
   --tw-border-opacity: 1;
   border-color: rgb(125 211 252 / var(--tw-border-opacity, 1));
 }
+.border-slate-300 {
+  --tw-border-opacity: 1;
+  border-color: rgb(203 213 225 / var(--tw-border-opacity, 1));
+}
 .border-slate-400\/70 {
   border-color: rgb(148 163 184 / 0.7);
 }
@@ -9385,6 +9389,10 @@ video {
   --tw-bg-opacity: 1;
   background-color: rgb(2 132 199 / var(--tw-bg-opacity, 1));
 }
+.bg-slate-100 {
+  --tw-bg-opacity: 1;
+  background-color: rgb(241 245 249 / var(--tw-bg-opacity, 1));
+}
 .bg-slate-800 {
   --tw-bg-opacity: 1;
   background-color: rgb(30 41 59 / var(--tw-bg-opacity, 1));
@@ -9509,6 +9517,10 @@ video {
 .\!px-0 {
   padding-left: 0px !important;
   padding-right: 0px !important;
+}
+.\!px-2 {
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
 }
 .px-0\.5 {
   padding-left: 0.125rem;
@@ -10078,6 +10090,10 @@ video {
   --tw-text-opacity: 1;
   color: rgb(148 163 184 / var(--tw-text-opacity, 1));
 }
+.text-slate-500 {
+  --tw-text-opacity: 1;
+  color: rgb(100 116 139 / var(--tw-text-opacity, 1));
+}
 .text-teal-600 {
   --tw-text-opacity: 1;
   color: rgb(13 148 136 / var(--tw-text-opacity, 1));
@@ -10114,6 +10130,9 @@ video {
 }
 .accent-indigo-500 {
   accent-color: #6366f1;
+}
+.accent-sky-600 {
+  accent-color: #0284c7;
 }
 .opacity-0 {
   opacity: 0;
@@ -11071,6 +11090,10 @@ tbody td {
 .dark\:border-sky-800\/50:is(.dark *) {
   border-color: rgb(7 89 133 / 0.5);
 }
+.dark\:border-slate-700:is(.dark *) {
+  --tw-border-opacity: 1;
+  border-color: rgb(51 65 85 / var(--tw-border-opacity, 1));
+}
 .dark\:border-teal-800:is(.dark *) {
   --tw-border-opacity: 1;
   border-color: rgb(17 94 89 / var(--tw-border-opacity, 1));
@@ -11250,6 +11273,9 @@ tbody td {
 .dark\:bg-sky-950\/70:is(.dark *) {
   background-color: rgb(8 47 73 / 0.7);
 }
+.dark\:bg-slate-900\/60:is(.dark *) {
+  background-color: rgb(15 23 42 / 0.6);
+}
 .dark\:bg-teal-950\/60:is(.dark *) {
   background-color: rgb(4 47 46 / 0.6);
 }
@@ -11383,6 +11409,10 @@ tbody td {
 .dark\:text-sky-400:is(.dark *) {
   --tw-text-opacity: 1;
   color: rgb(56 189 248 / var(--tw-text-opacity, 1));
+}
+.dark\:text-slate-400:is(.dark *) {
+  --tw-text-opacity: 1;
+  color: rgb(148 163 184 / var(--tw-text-opacity, 1));
 }
 .dark\:text-teal-300:is(.dark *) {
   --tw-text-opacity: 1;

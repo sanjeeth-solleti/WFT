@@ -1,6 +1,6 @@
 """
 Windows Forensic Toolkit (WFT) DFIR Suite - Open-Source bulk_extractor Multi-Threaded Runner
-Executes bulk_extractor64.exe (-0 -q -Z -j <workers>) against disk images or directory trees,
+Executes bulk_extractor64.exe (-Z -j <workers>) against disk images or directory trees,
 applies strict Requirement R3 zero-false-positive context & structural validation across
 two-pass feature and histogram outputs, and batch-ingests into DuckDB under per-case lock.
 """
@@ -22,6 +22,13 @@ from backend.config import BASE_DIR, get_case_dir, register_case_dir
 from backend.db.engine import DuckDBManager
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+# bulk_extractor 2.x progress lines look like:
+#   "23:40:27 Offset 50MB (24.00%) Done in  0:00:03 at 2026-12-07 23:40:30"
+_BE_PROG_PCT_RE = re.compile(r"Offset\s+[\d.]+\s*[KMGT]?B\s*\((\d+(?:\.\d+)?)%\)")
+_BE_ETA_RE = re.compile(r"Done in\s+(\d+):(\d+):(\d+)")
+_BE_ELAPSED_RE = re.compile(r"Elapsed time:\s*([\d.]+)\s*sec")
+_BE_PERF_RE = re.compile(r"Overall performance:\s*([\d.]+)\s*MBytes/sec")
 
 DISK_IMAGE_EXTENSIONS: Set[str] = {
     ".e01",
@@ -1538,17 +1545,53 @@ class BulkExtractorRunner:
                 pass
         return 10 ** 9
 
-    def _run_be_process(self, cmd: List[str], time_budget_s: int) -> Tuple[int, Optional[str], bool]:
+    @staticmethod
+    def _read_file_tail(path: Path, nbytes: int = 8192) -> str:
+        """Read the last nbytes of a file as text; never raises on missing/short files."""
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - nbytes))
+                return fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    @classmethod
+    def _be_perf_summary(cls, stdout_path: Path) -> str:
+        """Extract 'elapsed X sec, Y MB/s' from bulk_extractor's final stdout summary (if present)."""
+        tail = cls._read_file_tail(stdout_path, 16384)
+        parts: List[str] = []
+        m = _BE_ELAPSED_RE.search(tail)
+        if m:
+            parts.append(f"elapsed {m.group(1)} s")
+        m = _BE_PERF_RE.search(tail)
+        if m:
+            parts.append(f"{m.group(1)} MB/s")
+        return ", ".join(parts)
+
+    def _run_be_process(
+        self,
+        cmd: List[str],
+        time_budget_s: int,
+        progress_hook: Optional[Callable[[int, str], None]] = None,
+    ) -> Tuple[int, Optional[str], bool]:
         """
         Run bulk_extractor with stdout/stderr redirected to files (no pipe-buffer deadlocks on
-        multi-hour scans), emit ONE progress line every 10 minutes, and stop the process cleanly
-        when the time budget is exhausted. Returns (exit_code, stderr_text, timed_out).
+        multi-hour scans), emit ONE progress line every 2 minutes with live percent-complete /
+        ETA parsed from bulk_extractor's own progress output, invoke progress_hook on every
+        ~2% advance, and stop the process cleanly when the time budget is exhausted.
+        Returns (exit_code, stderr_text, timed_out).
         """
         self.out_dir.parent.mkdir(parents=True, exist_ok=True)
         stderr_path = self.case_dir / "bulk_extractor_stderr.log"
         stdout_path = self.case_dir / "bulk_extractor_stdout.log"
         t_start = time.time()
         last_progress = t_start
+        last_tail_check = 0.0
+        last_pct: Optional[float] = None
+        last_eta_s: Optional[int] = None
+        last_hook_step = -1
         timed_out = False
         with open(stdout_path, "wb") as f_out, open(stderr_path, "wb") as f_err:
             proc = subprocess.Popen(cmd, stdout=f_out, stderr=f_err, creationflags=_NO_WINDOW)
@@ -1582,7 +1625,37 @@ class BulkExtractorRunner:
                             except Exception:
                                 pass
                         break
-                    if now - last_progress >= 600:
+                    if now - last_tail_check >= 10:
+                        last_tail_check = now
+                        tail = self._read_file_tail(stdout_path)
+                        m_pct = _BE_PROG_PCT_RE.search(tail)
+                        if m_pct:
+                            try:
+                                cur_pct = float(m_pct.group(1))
+                            except ValueError:
+                                cur_pct = None
+                            if cur_pct is not None and (last_pct is None or cur_pct >= last_pct):
+                                last_pct = cur_pct
+                        m_eta = _BE_ETA_RE.search(tail)
+                        if m_eta:
+                            try:
+                                last_eta_s = (
+                                    int(m_eta.group(1)) * 3600
+                                    + int(m_eta.group(2)) * 60
+                                    + int(m_eta.group(3))
+                                )
+                            except ValueError:
+                                pass
+                        if progress_hook and last_pct is not None and int(last_pct // 2) > last_hook_step:
+                            last_hook_step = int(last_pct // 2)
+                            try:
+                                progress_hook(
+                                    int(last_pct),
+                                    f"bulk_extractor scanning evidence ({int(last_pct)}% complete)",
+                                )
+                            except Exception:
+                                pass
+                    if now - last_progress >= 120:
                         last_progress = now
                         feat_files = 0
                         feat_bytes = 0
@@ -1592,10 +1665,19 @@ class BulkExtractorRunner:
                                 feat_bytes += fp.stat().st_size
                         except OSError:
                             pass
-                        self.log_fn(
-                            f"bulk_extractor running for {int((now - t_start) // 60)} min "
-                            f"({feat_files} feature files, {feat_bytes / (1024 ** 2):.1f} MiB so far)"
-                        )
+                        if last_pct is not None:
+                            eta_txt = ""
+                            if last_eta_s is not None and last_eta_s > 0:
+                                eta_txt = f", ~{last_eta_s // 3600}h{(last_eta_s % 3600) // 60:02d}m remaining"
+                            self.log_fn(
+                                f"bulk_extractor scan progress: {last_pct:.0f}%{eta_txt} "
+                                f"({feat_files} feature files, {feat_bytes / (1024 ** 2):.1f} MiB so far)"
+                            )
+                        else:
+                            self.log_fn(
+                                f"bulk_extractor running for {int((now - t_start) // 60)} min "
+                                f"({feat_files} feature files, {feat_bytes / (1024 ** 2):.1f} MiB so far)"
+                            )
             except BaseException:
                 if proc.poll() is None:
                     if os.name == "nt":
@@ -1627,6 +1709,7 @@ class BulkExtractorRunner:
         source_path: Union[str, Path],
         max_workers: int = 32,
         enable_carving: bool = False,
+        progress_hook: Optional[Callable[[int, str], None]] = None,
     ) -> Dict[str, Any]:
         """
         Execute bulk_extractor64.exe against source_path and ingest validated features & histograms.
@@ -1701,6 +1784,13 @@ class BulkExtractorRunner:
 
         raw_workers = 32 if max_workers is None else int(max_workers)
         clamped_workers = max(1, min(32, raw_workers))
+        cpu_cores = os.cpu_count() or clamped_workers
+        eff_workers = max(2, min(clamped_workers, cpu_cores))
+        if eff_workers != clamped_workers:
+            self.log_fn(
+                f"Auto-tuned bulk_extractor threads: -j {clamped_workers} -> -j {eff_workers} "
+                f"({cpu_cores} logical cores detected; extra threads slow the scan via contention)"
+            )
 
         if self.out_dir.exists():
             shutil.rmtree(self.out_dir, ignore_errors=True)
@@ -1726,7 +1816,9 @@ class BulkExtractorRunner:
             norm_src = str(src)
 
         def _build_be_cmd(worker_cnt: int) -> List[str]:
-            c_list: List[str] = [str(be_exe), "-0", "-q", "-Z", "-j", str(worker_cnt)]
+            # NOTE: -0/-q intentionally omitted so bulk_extractor emits progress lines to the
+            # redirected stdout log (parsed for live %/ETA); stdout never reaches the console.
+            c_list: List[str] = [str(be_exe), "-Z", "-j", str(worker_cnt)]
             if enable_carving:
                 c_list.extend(CARVING_FLAGS)
             else:
@@ -1737,23 +1829,25 @@ class BulkExtractorRunner:
             c_list.append(norm_src)
             return c_list
 
-        cmd = _build_be_cmd(clamped_workers)
+        cmd = _build_be_cmd(eff_workers)
         cmd_str = " ".join([f'"{c}"' if " " in c else c for c in cmd])
         time_budget_s = self._compute_time_budget(src)
         self.log_fn(f"Executing (time budget {time_budget_s // 60} min): {cmd_str}")
 
         try:
             run_t0 = time.time()
-            exit_code, stderr_msg, timed_out = self._run_be_process(cmd, time_budget_s)
+            exit_code, stderr_msg, timed_out = self._run_be_process(
+                cmd, time_budget_s, progress_hook=progress_hook
+            )
             # Retry with fewer threads ONLY for fast crashes (never re-scan a multi-hour image twice)
             if (
                 exit_code != 0
                 and not timed_out
-                and clamped_workers > 4
+                and eff_workers > 4
                 and (time.time() - run_t0) < 300
             ):
                 self.log_fn(
-                    f"bulk_extractor exited with code {exit_code} at -j {clamped_workers}; retrying safely with -j 4...",
+                    f"bulk_extractor exited with code {exit_code} at -j {eff_workers}; retrying safely with -j 4...",
                     "WARNING",
                 )
                 if self.out_dir.exists():
@@ -1761,7 +1855,9 @@ class BulkExtractorRunner:
                 cmd = _build_be_cmd(4)
                 cmd_str = " ".join([f'"{c}"' if " " in c else c for c in cmd])
                 remaining = max(600, time_budget_s - int(time.time() - run_t0))
-                exit_code, stderr_msg, timed_out = self._run_be_process(cmd, remaining)
+                exit_code, stderr_msg, timed_out = self._run_be_process(
+                    cmd, remaining, progress_hook=progress_hook
+                )
             if timed_out:
                 exit_code = -2
                 stderr_msg = (
@@ -1769,6 +1865,10 @@ class BulkExtractorRunner:
                     f"partial feature files were ingested: {cmd_str}"
                 )
                 self.log_fn(stderr_msg, "WARNING")
+            else:
+                perf_txt = self._be_perf_summary(self.case_dir / "bulk_extractor_stdout.log")
+                if perf_txt:
+                    self.log_fn(f"bulk_extractor scan finished: {perf_txt}")
         except Exception as exc:
             duration_ms = int((time.time() - t0) * 1000)
             err_msg = f"Failed launching bulk_extractor: {exc}"

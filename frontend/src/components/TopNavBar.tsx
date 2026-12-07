@@ -13,8 +13,10 @@ import {
   Network,
   Terminal,
   Settings,
+  Globe,
 } from 'lucide-react';
 import { CaseSummary, apiClient } from '../api/client';
+import { setDisplayTz, useDisplayTz } from '../utils/displayTime';
 
 export type TabType =
   | 'dashboard'
@@ -80,6 +82,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onToggleTheme,
 }) => {
   const [isDeletingCase, setIsDeletingCase] = useState(false);
+  const displayTz = useDisplayTz();
   const selectSlotRef = useRef<HTMLDivElement>(null);
   const [selectCoords, setSelectCoords] = useState<{ top: number; left: number; width: number; height: number }>({
     top: 9,
@@ -297,6 +300,21 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               title="Processing in progress"
             />
           )}
+        </button>
+
+        <button
+          onClick={() => setDisplayTz(displayTz === 'ist' ? 'utc' : 'ist')}
+          data-testid="topnav-tz-toggle"
+          className={`${GHOST_BTN} !px-2`}
+          title={
+            displayTz === 'ist'
+              ? 'Artifact timestamps displayed in IST (UTC+05:30). Click to switch back to raw UTC.'
+              : 'Artifact timestamps displayed in raw UTC (evidence values). Click to display in IST (UTC+05:30).'
+          }
+          aria-label={`Display timestamps in ${displayTz === 'ist' ? 'UTC' : 'IST'}`}
+        >
+          <Globe className="w-3.5 h-3.5 text-accent shrink-0" />
+          <span className="font-mono">{displayTz.toUpperCase()}</span>
         </button>
 
         <button

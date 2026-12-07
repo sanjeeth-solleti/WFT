@@ -20,6 +20,11 @@ import {
 import { useResizable, ResizeHandle } from './ResizeHandle';
 import { RowContextMenu } from './RowContextMenu';
 import { CANONICAL_WFT_CATEGORIES } from './SidebarTree';
+import {
+  formatArtifactTimestamp,
+  formatArtifactTimestampSec,
+  useDisplayTz,
+} from '../utils/displayTime';
 
 const TIMELINE_CATEGORIES = [...CANONICAL_WFT_CATEGORIES, 'FILE SYSTEM'] as const;
 
@@ -83,6 +88,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
   externalPivot = null,
   onClearExternalPivot,
 }) => {
+  const displayTz = useDisplayTz();
   const [data, setData] = useState<TimelineResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -466,7 +472,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
           <div className="flex items-center gap-2 text-xs font-mono text-accent">
             <Crosshair className="w-4 h-4 shrink-0" />
             <span className="font-bold">
-              Pivoting around {pivotState.aroundTimestamp.replace('T', ' ').slice(0, 19)} UTC (±{pivotState.windowMinutes}m)
+              Pivoting around {formatArtifactTimestampSec(pivotState.aroundTimestamp)} {displayTz} (±{pivotState.windowMinutes}m)
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -623,7 +629,7 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                       >
                         <td className="py-1.5 px-3 font-semibold whitespace-nowrap text-[11px] text-ink">
                           <div className="flex items-center gap-1.5">
-                            <span>{event.timestamp_utc?.replace('T', ' ').slice(0, 19)}</span>
+                            <span>{formatArtifactTimestampSec(event.timestamp_utc)}</span>
                             {event.timestamp_utc && (
                               <button
                                 type="button"
@@ -759,9 +765,9 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
 
             <div className="flex flex-col gap-2 font-mono text-xs">
               <div className="bg-inset p-2 rounded border border-line space-y-1.5">
-                <span className="text-[10px] text-dim block">UTC TIMESTAMP &amp; WINDOW</span>
+                <span className="text-[10px] text-dim block">TIMESTAMP ({displayTz.toUpperCase()}) &amp; WINDOW</span>
                 <span className="font-bold text-ink block">
-                  {selectedEvent.timestamp_utc?.replace('T', ' ')}
+                  {formatArtifactTimestamp(selectedEvent.timestamp_utc)}
                 </span>
                 {selectedEvent.timestamp_utc && (
                   <div className="flex items-center gap-1 pt-1 flex-wrap">

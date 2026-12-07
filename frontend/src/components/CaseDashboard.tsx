@@ -4,6 +4,11 @@ import {
   CaseDashboardResponse,
 } from '../api/client';
 import {
+  displayTzLabel,
+  formatArtifactTimestampSec,
+  useDisplayTz,
+} from '../utils/displayTime';
+import {
   LayoutDashboard,
   Layers,
   Clock,
@@ -59,6 +64,7 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
   onOpenKeywordManager,
   onInspectEntity,
 }) => {
+  useDisplayTz();
   const [dashboard, setDashboard] = useState<CaseDashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -530,7 +536,7 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
                   <thead className="bg-inset text-[10px] uppercase text-dim border-b border-line2">
                     <tr>
                       <th className="py-1 px-2">VSS</th>
-                      <th className="py-1 px-2">Creation Time (UTC)</th>
+                      <th className="py-1 px-2">Creation Time ({displayTzLabel()})</th>
                       <th className="py-1 px-2 text-right">Staged</th>
                     </tr>
                   </thead>
@@ -540,7 +546,7 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
                         <td className="py-1 px-2 font-bold text-purple-600 dark:text-purple-400">
                           VSS #{vss.vss_index ?? vss.vss_id ?? idx + 1}
                         </td>
-                        <td className="py-1 px-2">{vss.creation_time || vss.timestamp_utc || '—'}</td>
+                        <td className="py-1 px-2">{formatArtifactTimestampSec(vss.creation_time || vss.timestamp_utc) || '—'}</td>
                         <td className="py-1 px-2 text-right">
                           {(vss.files_staged ?? vss.file_count ?? 0).toLocaleString()} files
                         </td>
