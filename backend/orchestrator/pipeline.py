@@ -39,7 +39,7 @@ from backend.orchestrator.normalizer import TimelineNormalizer
 from backend.orchestrator.regripper_runner import RegRipperRunner
 from backend.vfs.extractor import EvidenceExtractor
 
-DEFAULT_MAX_WORKERS: int = 32
+DEFAULT_MAX_WORKERS: int = max(1, min(32, (os.cpu_count() or 4) - 2))
 
 # In-memory status tracker for live API queries
 PIPELINE_JOBS: Dict[str, Dict[str, Any]] = {}
@@ -421,10 +421,10 @@ def get_job_status(case_id: str) -> Dict[str, Any]:
 
         return {
             "case_id": case_id,
-            "status": "SUCCESS" if pipeline_done else "COMPLETED",
-            "progress": 100,
-            "current_step": f"Completed at {module_name}",
-            "error": None,
+            "status": "COMPLETED" if pipeline_done else "ABORTED",
+            "progress": 100 if pipeline_done else 50,
+            "current_step": f"Completed at {module_name}" if pipeline_done else f"Interrupted at {module_name}",
+            "error": None if pipeline_done else "Job unexpectedly terminated",
             "start_time": None,
             "end_time": str(ts),
         }
