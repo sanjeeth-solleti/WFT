@@ -1614,7 +1614,7 @@ class EvidenceExtractor:
         staging_dir: Optional[Union[str, Path]] = None,
         log_file: Optional[Union[str, Path]] = None,
         enable_vss: bool = False,
-        max_workers: int = 32,
+        max_workers: Optional[int] = None,
         selected_artifacts: Optional[Iterable[str]] = None,
     ) -> None:
         self.case_id = str(case_id).strip() if case_id else None
@@ -1625,7 +1625,8 @@ class EvidenceExtractor:
         else:
             self.selected_artifacts = tuple(str(x).strip() for x in selected_artifacts if x is not None)
         self.enable_vss = bool(enable_vss) or _artifacts_request_vss(self.selected_artifacts)
-        self.max_workers = max(1, min(32, int(max_workers or 32)))
+        default_workers = max(1, min(32, (os.cpu_count() or 4) - 2))
+        self.max_workers = max(1, min(32, int(max_workers if max_workers is not None else default_workers)))
         self._log_lock = threading.Lock()
         self._last_log_msg: Optional[str] = None
 
@@ -5666,7 +5667,6 @@ class EvidenceExtractor:
                             int,
                             List[Optional[datetime]],
                             List[Tuple[Optional[int], str, List[Optional[datetime]]]],
-                            Any,
                         ]
                     ] = []
                     parent_lookup: Dict[int, Tuple[Optional[int], str]] = {5: (None, "")}
@@ -5714,7 +5714,7 @@ class EvidenceExtractor:
                                         first_p_seg, first_name, _ = links[0]
                                         if first_name and (s_num not in parent_lookup or in_use):
                                             parent_lookup[s_num] = (first_p_seg, first_name)
-                                    raw_recs.append((s_num, in_use, is_d, is_reparse, f_sz, si_t, links, seg))
+                                    raw_recs.append((s_num, in_use, is_d, is_reparse, f_sz, si_t, links))
                                 except Exception:
                                     continue
                     except Exception as mft_scan_err:
@@ -5752,7 +5752,7 @@ class EvidenceExtractor:
 
                     # Detect if this NTFS partition hosts a Windows OS installation
                     has_win_os = False
-                    for s_num, in_use, is_d, _, _, _, links, _ in raw_recs:
+                    for s_num, in_use, is_d, _, _, _, links in raw_recs:
                         if in_use and is_d:
                             for p_seg, b_name, _ in links:
                                 if b_name.lower() == "config" and _resolve_seg_path(p_seg).lower() == "/windows/system32":
@@ -5842,11 +5842,11 @@ class EvidenceExtractor:
                     # Pass 2: Build vfs_files rows & queue artifact staging jobs
                     # Sort allocated records before deleted records so active paths claim canonical routes first.
                     raw_recs.sort(key=lambda r: (0 if r[1] else 1, r[0]))
-                    ntfs_jobs: List[Tuple[Any, str, List[str], List[str], ForensicMeta, int]] = []
+                    ntfs_jobs: List[Tuple[int, str, List[str], List[str], ForensicMeta, int]] = []
                     nested_arcs_ntfs: List[Tuple[Path, str, Optional[ForensicMeta]]] = []
                     seen_zi_segs: Set[int] = set()
 
-                    for s_num, in_use, is_d, is_reparse, f_sz, si_t, links, seg in raw_recs:
+                    for s_num, in_use, is_d, is_reparse, f_sz, si_t, links in raw_recs:
                         iter_links = [(None, "", [None, None, None, None])] if s_num == 5 else links
                         for p_seg, b_name, fn_t in iter_links:
                             if s_num == 5:
@@ -5913,13 +5913,15 @@ class EvidenceExtractor:
                                     hint_id=s_num,
                                 )
                                 if assigned_rels:
-                                    ntfs_jobs.append((seg, cat, assigned_rels, rels_to_write, rec_meta, row_idx))
+                                    ntfs_jobs.append((s_num, cat, assigned_rels, rels_to_write, rec_meta, row_idx))
 
                             # Check NTFS :Zone.Identifier ADS on allocated files (once per MFT segment/link)
                             if in_use and s_num not in seen_zi_segs:
                                 seen_zi_segs.add(s_num)
                                 try:
-                                    data_attrs = seg.attributes.get(0x80, [])
+                                    with source_read_lock:
+                                        seg = ntfs_fs.ntfs.mft.get(s_num)
+                                        data_attrs = seg.attributes.get(0x80, [])
                                     for d_attr in data_attrs:
                                         if str(getattr(d_attr, "name", "") or "").lower() == "zone.identifier":
                                             with source_read_lock:
@@ -5962,9 +5964,9 @@ class EvidenceExtractor:
                                     pass
 
                     def _run_ntfs_job(
-                        job: Tuple[Any, str, List[str], List[str], ForensicMeta, int],
+                        job: Tuple[int, str, List[str], List[str], ForensicMeta, int],
                     ) -> None:
-                        seg_obj, cat_k, assigned_rels, rels_to_write, r_meta, r_idx = job
+                        s_num, cat_k, assigned_rels, rels_to_write, r_meta, r_idx = job
                         try:
                             if not rels_to_write:
                                 written_paths = [
@@ -5972,6 +5974,7 @@ class EvidenceExtractor:
                                 ]
                             elif r_meta.size_bytes <= 32 * 1024 * 1024:
                                 with source_read_lock:
+                                    seg_obj = ntfs_fs.ntfs.mft.get(s_num)
                                     stream_f = seg_obj.open()
                                     raw_b = stream_f.read(r_meta.size_bytes) if r_meta.size_bytes > 0 else b""
                                 written_paths = _write_bytes_and_utime(raw_b, assigned_rels, rels_to_write, r_meta)
@@ -5983,6 +5986,7 @@ class EvidenceExtractor:
                                 primary_dst.parent.mkdir(parents=True, exist_ok=True)
                                 rem = r_meta.size_bytes
                                 with source_read_lock:
+                                    seg_obj = ntfs_fs.ntfs.mft.get(s_num)
                                     stream_f = seg_obj.open()
                                 with open(primary_dst, "wb") as out_f:
                                     while rem > 0:
