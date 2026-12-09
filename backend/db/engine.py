@@ -422,14 +422,18 @@ class DuckDBManager:
         last_err: Optional[Exception] = None
         for attempt in range(max_attempts):
             try:
-                return duckdb.connect(database=str(db_path), read_only=read_only)
+                conn = duckdb.connect(database=str(db_path), read_only=read_only)
+                conn.execute("SET GLOBAL TimeZone='UTC'")
+                return conn
             except Exception as exc:
                 last_err = exc
                 if attempt + 1 < max_attempts:
                     time.sleep(min(4.0, 0.35 * (attempt + 1)))
         if last_err is not None:
             raise last_err
-        return duckdb.connect(database=str(db_path), read_only=read_only)
+        conn = duckdb.connect(database=str(db_path), read_only=read_only)
+        conn.execute("SET GLOBAL TimeZone='UTC'")
+        return conn
 
     @classmethod
     def _ensure_healthy_cached_conn(
