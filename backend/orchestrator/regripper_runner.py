@@ -698,8 +698,9 @@ class RegRipperRunner:
 
     @staticmethod
     def _resolve_rip_timeout() -> Optional[int]:
-        """Resolve RegRipper per-hive timeout. Default None (unlimited) for 500GB+ images;
-        override with WFT_REGRIPPER_TIMEOUT_SECONDS or WFT_TOOL_TIMEOUT_SECONDS."""
+        """Resolve RegRipper per-hive timeout. Defaults to 600s (10 minutes) so a corrupt/looping
+        hive cannot hang the pipeline indefinitely; override with WFT_REGRIPPER_TIMEOUT_SECONDS
+        or WFT_TOOL_TIMEOUT_SECONDS (set to 0 for unlimited)."""
         for env_key in ("WFT_REGRIPPER_TIMEOUT_SECONDS", "WFT_TOOL_TIMEOUT_SECONDS"):
             raw = (os.environ.get(env_key) or "").strip()
             if raw:
@@ -708,7 +709,7 @@ class RegRipperRunner:
                     return val if val > 0 else None
                 except ValueError:
                     pass
-        return None
+        return 600
 
     @staticmethod
     def _invoke_rip_on_hive(
