@@ -16,6 +16,12 @@ import {
   Play,
 } from 'lucide-react';
 import { apiClient, CaseKeyword } from '../api/client';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 
 export interface StagedKeywordItem {
   keyword_id: string;
@@ -54,6 +60,22 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
   onStagedKeywordsChange,
 }) => {
   const [keywords, setKeywords] = useState<CaseKeyword[]>([]);
+  const [kwColFilters, setKwColFilters] = useState<Record<string, string[]>>({});
+  const [activeKwColFilter, setActiveKwColFilter] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+  const openKwColFilter = (colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveKwColFilter({ colKey, label, position: { top: rect.bottom + 6, left: rect.left } });
+  };
+  const kwColGetters: Record<string, (k: CaseKeyword | StagedKeywordItem) => unknown> = {
+    keyword: (k) => k.keyword || '',
+    type: (k) => (k.is_regex ? 'REGEX' : 'EXACT'),
+    source_file: (k) => k.source_file || 'manual',
+    hit_count: (k) => k.hit_count ?? 0,
+  };
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -491,16 +513,30 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-app border-b border-line text-[11px] uppercase tracking-wider text-dim dark:text-dim font-semibold font-mono">
-                  <th className="py-2.5 px-3">Keyword / Pattern</th>
-                  <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-3">Source List</th>
-                  <th className="py-2.5 px-3 text-right">Hit Count</th>
+                  {[
+                    { key: 'keyword', label: 'Keyword / Pattern', cls: 'py-2.5 px-3' },
+                    { key: 'type', label: 'Type', cls: 'py-2.5 px-3' },
+                    { key: 'source_file', label: 'Source List', cls: 'py-2.5 px-3' },
+                    { key: 'hit_count', label: 'Hit Count', cls: 'py-2.5 px-3 text-right' },
+                  ].map((col) => (
+                    <th key={col.key} className={col.cls}>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate">{col.label}</span>
+                        <ColumnFilterButton
+                          columnKey={col.key}
+                          label={col.label}
+                          isActive={Boolean(kwColFilters[col.key]?.length)}
+                          onOpen={(k, e) => openKwColFilter(k, col.label, e)}
+                        />
+                      </div>
+                    </th>
+                  ))}
                   {onToggleKeywordFilter && <th className="py-2.5 px-3 text-center">Filter</th>}
                   <th className="py-2.5 px-3 text-center w-16">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line font-mono text-[11.5px]">
-                {filteredKeywords.map((kw) => {
+                {applyLocalColumnFilters(filteredKeywords, kwColFilters, kwColGetters).map((kw) => {
                   const isFiltered = selectedKeywordFilters.includes(kw.keyword);
                   const isDeleting = deletingId === kw.keyword_id;
 
@@ -571,6 +607,26 @@ export const KeywordManager: React.FC<KeywordManagerProps> = ({
                 })}
               </tbody>
             </table>
+            {activeKwColFilter && (
+              <ColumnFilterPopover
+                columnName={activeKwColFilter.colKey}
+                displayLabel={activeKwColFilter.label}
+                localItems={buildDistinctItems(filteredKeywords, kwColGetters[activeKwColFilter.colKey] || (() => ''))}
+                currentFilterValues={kwColFilters[activeKwColFilter.colKey]}
+                onApplyFilter={(col, vals) =>
+                  setKwColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+                }
+                onClearFilter={(col) =>
+                  setKwColFilters((prev) => {
+                    const next = { ...prev };
+                    delete next[col];
+                    return next;
+                  })
+                }
+                onClose={() => setActiveKwColFilter(null)}
+                position={activeKwColFilter.position}
+              />
+            )}
           </div>
         )}
       </div>
