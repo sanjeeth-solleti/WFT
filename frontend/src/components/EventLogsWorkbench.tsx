@@ -37,6 +37,12 @@ import {
 } from '../api/client';
 import { useResizable, ResizeHandle } from './ResizeHandle';
 import { RowContextMenu } from './RowContextMenu';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 
 const BUILTIN_PROFILE_IDS = new Set<string>([
   'auth_logons',
@@ -109,6 +115,36 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
     row: Record<string, any>;
     cellValue?: unknown;
   } | null>(null);
+
+  // Column Header Filters
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const [activeFilterPopover, setActiveFilterPopover] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+
+  const openColFilter = useCallback((colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveFilterPopover({
+      colKey,
+      label,
+      position: { top: rect.bottom + 6, left: rect.left },
+    });
+  }, []);
+
+  const evtxColGetters = useMemo<Record<string, (r: Record<string, any>) => unknown>>(
+    () => ({
+      EventId: (r) => r.EventId ?? '',
+      TimeCreated: (r) => r.TimeCreated ?? '',
+      Level: (r) => r.Level ?? '',
+      Channel: (r) => r.Channel ?? '',
+      Computer: (r) => r.Computer ?? '',
+      UserName: (r) => r.UserName ?? r.UserId ?? '',
+      MapDescription: (r) => r.MapDescription ?? r.PayloadData1 ?? '',
+    }),
+    []
+  );
 
   // Horizontal resizable pane widths (in pixels, persisted in localStorage)
   const containerRef = useRef<HTMLDivElement>(null);
@@ -718,17 +754,31 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
                 <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 bg-app border-b border-line z-10 text-[11px] font-bold text-dim dark:text-ink/80 uppercase tracking-wider select-none">
                   <tr>
-                    <th className="px-3 py-2 w-16">EID</th>
-                    <th className="px-3 py-2 w-40">Time (UTC)</th>
-                    <th className="px-3 py-2 w-20">Level</th>
-                    <th className="px-3 py-2 w-36">Channel</th>
-                    <th className="px-3 py-2 w-32">Computer</th>
-                    <th className="px-3 py-2 w-32">User</th>
-                    <th className="px-3 py-2 min-w-[200px]">Description / Payload</th>
+                    {[
+                      { key: 'EventId', label: 'EID', cls: 'px-3 py-2 w-16' },
+                      { key: 'TimeCreated', label: 'Time (UTC)', cls: 'px-3 py-2 w-40' },
+                      { key: 'Level', label: 'Level', cls: 'px-3 py-2 w-20' },
+                      { key: 'Channel', label: 'Channel', cls: 'px-3 py-2 w-36' },
+                      { key: 'Computer', label: 'Computer', cls: 'px-3 py-2 w-32' },
+                      { key: 'UserName', label: 'User', cls: 'px-3 py-2 w-32' },
+                      { key: 'MapDescription', label: 'Description / Payload', cls: 'px-3 py-2 min-w-[200px]' },
+                    ].map((col) => (
+                      <th key={col.key} className={col.cls}>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate">{col.label}</span>
+                          <ColumnFilterButton
+                            columnKey={col.key}
+                            label={col.label}
+                            isActive={Boolean(colFilters[col.key]?.length)}
+                            onOpen={(k, e) => openColFilter(k, col.label, e)}
+                          />
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line font-mono">
-                  {rows.map((row) => {
+                  {applyLocalColumnFilters(rows, colFilters, evtxColGetters).map((row) => {
                     const isSelected = selectedRow?._row_id === row._row_id;
                     const level = String(row.Level || '');
                     const isError = level.toLowerCase().includes('err') || level.toLowerCase().includes('crit');
@@ -1160,6 +1210,28 @@ export const EventLogsWorkbench: React.FC<EventLogsWorkbenchProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Column Header Filter Popover */}
+      {activeFilterPopover && (
+        <ColumnFilterPopover
+          columnName={activeFilterPopover.colKey}
+          displayLabel={activeFilterPopover.label}
+          localItems={buildDistinctItems(rows, evtxColGetters[activeFilterPopover.colKey] || (() => ''))}
+          currentFilterValues={colFilters[activeFilterPopover.colKey]}
+          onApplyFilter={(col, vals) =>
+            setColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+          }
+          onClearFilter={(col) =>
+            setColFilters((prev) => {
+              const next = { ...prev };
+              delete next[col];
+              return next;
+            })
+          }
+          onClose={() => setActiveFilterPopover(null)}
+          position={activeFilterPopover.position}
+        />
       )}
 
       {/* Native Magnet AXIOM-style Right-Click Forensic Context Menu */}
