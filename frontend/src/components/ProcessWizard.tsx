@@ -35,6 +35,12 @@ import { KeywordManager, StagedKeywordItem } from './KeywordManagerModal';
 import { FileBrowserModal } from './FileBrowserModal';
 import { useResizable, ResizeHandle } from './ResizeHandle';
 import { formatArtifactTimestamp, useDisplayTz } from '../utils/displayTime';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 
 export interface ProcessWizardPersistedState {
   currentStep: number;
@@ -457,6 +463,24 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [logSearch, setLogSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('ALL');
+  const [logColFilters, setLogColFilters] = useState<Record<string, string[]>>({});
+  const [activeLogColFilter, setActiveLogColFilter] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+  const openLogColFilter = (colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveLogColFilter({ colKey, label, position: { top: rect.bottom + 6, left: rect.left } });
+  };
+  const logColGetters: Record<string, (l: ProcessingLog) => unknown> = {
+    module_name: (l) => l.module_name || '',
+    command_executed: (l) => l.command_executed || '',
+    status: (l) => l.status || '',
+    duration_ms: (l) => (l.duration_ms < 1000 ? `${l.duration_ms}ms` : `${(l.duration_ms / 1000).toFixed(1)}s`),
+    rows_ingested: (l) => l.rows_ingested ?? 0,
+    timestamp_utc: (l) => (l.timestamp_utc ? formatArtifactTimestamp(l.timestamp_utc).slice(11) : ''),
+  };
   const [isLogDrawerExpanded, setIsLogDrawerExpanded] = useState(false);
   const [hideNoData, setHideNoData] = useState(false);
   const displayTz = useDisplayTz();
@@ -1827,16 +1851,30 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                       <table className="w-full text-left text-xs border-collapse">
                         <thead className="bg-inset text-dim dark:text-dim text-[11px] font-mono sticky top-0 border-b border-line2 select-none">
                           <tr>
-                            <th className="py-2 px-3 font-semibold">Module / Tool</th>
-                            <th className="py-2 px-3 font-semibold">Command Executed</th>
-                            <th className="py-2 px-3 font-semibold">Status</th>
-                            <th className="py-2 px-3 font-semibold">Duration</th>
-                            <th className="py-2 px-3 font-semibold">Rows Ingested</th>
-                            <th className="py-2 px-3 font-semibold">Timestamp ({displayTz.toUpperCase()})</th>
+                            {[
+                              { key: 'module_name', label: 'Module / Tool' },
+                              { key: 'command_executed', label: 'Command Executed' },
+                              { key: 'status', label: 'Status' },
+                              { key: 'duration_ms', label: 'Duration' },
+                              { key: 'rows_ingested', label: 'Rows Ingested' },
+                              { key: 'timestamp_utc', label: `Timestamp (${displayTz.toUpperCase()})` },
+                            ].map((col) => (
+                              <th key={col.key} className="py-2 px-3 font-semibold">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="truncate">{col.label}</span>
+                                  <ColumnFilterButton
+                                    columnKey={col.key}
+                                    label={col.label}
+                                    isActive={Boolean(logColFilters[col.key]?.length)}
+                                    onOpen={(k, e) => openLogColFilter(k, col.label, e)}
+                                  />
+                                </div>
+                              </th>
+                            ))}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-line font-sans">
-                          {filteredLogs.map((log) => (
+                          {applyLocalColumnFilters(filteredLogs, logColFilters, logColGetters).map((log) => (
                             <tr key={log.log_id} className="hover:bg-panel2/50 transition-colors">
                               <td className="py-2 px-3 font-mono font-bold text-ink">
                                 {log.module_name}
@@ -1926,6 +1964,26 @@ export const ProcessWizard: React.FC<ProcessWizardProps> = ({
                     </div>
                   )}
                 </div>
+                {activeLogColFilter && (
+                  <ColumnFilterPopover
+                    columnName={activeLogColFilter.colKey}
+                    displayLabel={activeLogColFilter.label}
+                    localItems={buildDistinctItems(filteredLogs, logColGetters[activeLogColFilter.colKey] || (() => ''))}
+                    currentFilterValues={logColFilters[activeLogColFilter.colKey]}
+                    onApplyFilter={(col, vals) =>
+                      setLogColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+                    }
+                    onClearFilter={(col) =>
+                      setLogColFilters((prev) => {
+                        const next = { ...prev };
+                        delete next[col];
+                        return next;
+                      })
+                    }
+                    onClose={() => setActiveLogColFilter(null)}
+                    position={activeLogColFilter.position}
+                  />
+                )}
               </div>
             )}
 
