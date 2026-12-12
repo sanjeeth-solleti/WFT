@@ -25,6 +25,12 @@ import {
   DriveInfo,
   QuickAccessItem,
 } from '../api/client';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 
 export interface FileBrowserModalProps {
   isOpen: boolean;
@@ -44,6 +50,21 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
   initialPath,
 }) => {
   const [currentPath, setCurrentPath] = useState<string>('');
+  const [fbColFilters, setFbColFilters] = useState<Record<string, string[]>>({});
+  const [activeFbColFilter, setActiveFbColFilter] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+  const openFbColFilter = (colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveFbColFilter({ colKey, label, position: { top: rect.bottom + 6, left: rect.left } });
+  };
+  const fbColGetters: Record<string, (ent: DirectoryEntry) => unknown> = {
+    name: (ent) => ent.name || '',
+    type: (ent) => (ent.is_drive ? 'Drive' : ent.is_dir ? 'Folder' : (ent.extension || 'File')),
+    size: (ent) => ent.size_bytes ?? 0,
+  };
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
@@ -385,13 +406,27 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-app border-b border-line text-[11px] text-dim dark:text-dim sticky top-0 z-10 font-mono">
                     <tr>
-                      <th className="py-2 px-3 font-semibold">Name</th>
-                      <th className="py-2 px-3 font-semibold w-28">Type</th>
-                      <th className="py-2 px-3 font-semibold w-24 text-right">Size</th>
+                      {[
+                        { key: 'name', label: 'Name', cls: 'py-2 px-3 font-semibold' },
+                        { key: 'type', label: 'Type', cls: 'py-2 px-3 font-semibold w-28' },
+                        { key: 'size', label: 'Size', cls: 'py-2 px-3 font-semibold w-24 text-right' },
+                      ].map((col) => (
+                        <th key={col.key} className={col.cls}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate">{col.label}</span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(fbColFilters[col.key]?.length)}
+                              onOpen={(k, e) => openFbColFilter(k, col.label, e)}
+                            />
+                          </div>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line font-sans">
-                    {filteredEntries.map((entry) => {
+                    {applyLocalColumnFilters(filteredEntries, fbColFilters, fbColGetters).map((entry) => {
                       const isSelected = selectedItemPath === entry.path;
                       const isImageFile = entry.is_image;
 
@@ -497,6 +532,26 @@ export const FileBrowserModal: React.FC<FileBrowserModalProps> = ({
           </div>
         </div>
       </div>
+      {activeFbColFilter && (
+        <ColumnFilterPopover
+          columnName={activeFbColFilter.colKey}
+          displayLabel={activeFbColFilter.label}
+          localItems={buildDistinctItems(filteredEntries, fbColGetters[activeFbColFilter.colKey] || (() => ''))}
+          currentFilterValues={fbColFilters[activeFbColFilter.colKey]}
+          onApplyFilter={(col, vals) =>
+            setFbColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+          }
+          onClearFilter={(col) =>
+            setFbColFilters((prev) => {
+              const next = { ...prev };
+              delete next[col];
+              return next;
+            })
+          }
+          onClose={() => setActiveFbColFilter(null)}
+          position={activeFbColFilter.position}
+        />
+      )}
     </div>
   );
 };
