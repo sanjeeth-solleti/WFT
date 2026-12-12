@@ -33,6 +33,12 @@ import {
 } from '../api/client';
 import { ResizeHandle } from './ResizeHandle';
 import { RowContextMenu } from './RowContextMenu';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 import { GlobalFilterState } from './GlobalFilterBar';
 import { formatArtifactTimestamp, useDisplayTz } from '../utils/displayTime';
 
@@ -193,6 +199,35 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
   const [selectedFile, setSelectedFile] = useState<FileSystemFileItem | null>(null);
   const [sortState, setSortState] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null);
   const [deletedOnly, setDeletedOnly] = useState(false);
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const [activeFilterPopover, setActiveFilterPopover] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+
+  const openColFilter = useCallback((colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveFilterPopover({
+      colKey,
+      label,
+      position: { top: rect.bottom + 6, left: rect.left },
+    });
+  }, []);
+
+  const fsColGetters = useMemo<Record<string, (f: FileSystemFileItem) => unknown>>(
+    () => ({
+      name: (f) => f.name || '',
+      size: (f) => f.size_bytes ?? 0,
+      type: (f) => (f.is_dir ? 'Directory' : (f.extension || 'File')),
+      accessed: (f) => f.si_accessed || '',
+      created: (f) => f.si_created || '',
+      modified: (f) => f.si_modified || '',
+      entry_modified: (f) => f.si_changed || f.fn_changed || '',
+      status: (f) => (f.is_deleted ? 'Deleted' : 'Active'),
+    }),
+    []
+  );
 
   // Full-Width Bottom Viewer Tabs (Hex | Text | Strings | NTFS & $MFT Properties)
   const [viewerTab, setViewerTab] = useState<'hex' | 'text' | 'strings' | 'properties'>('hex');
@@ -1040,14 +1075,22 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                             col.sortCol ? 'cursor-pointer hover:text-accent' : ''
                           } ${isActive ? 'text-accent' : ''}`}
                         >
-                          <span>
-                            {col.label}
-                            {col.sortCol && (
-                              <span className="ml-1 text-[9px] opacity-70">
-                                {isActive ? (sortState?.dir === 'asc' ? '▲' : '▼') : '⇅'}
-                              </span>
-                            )}
-                          </span>
+                          <div className="flex items-center justify-between gap-1 pr-1.5">
+                            <span className="truncate">
+                              {col.label}
+                              {col.sortCol && (
+                                <span className="ml-1 text-[9px] opacity-70">
+                                  {isActive ? (sortState?.dir === 'asc' ? '▲' : '▼') : '⇅'}
+                                </span>
+                              )}
+                            </span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(colFilters[col.key]?.length)}
+                              onOpen={(k, e) => openColFilter(k, col.label, e)}
+                            />
+                          </div>
                           <div
                             onMouseDown={(e) => startColumnResize(col.key, e)}
                             onClick={(e) => e.stopPropagation()}
@@ -1066,7 +1109,7 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    displayedFiles.map((file, idx) => {
+                    applyLocalColumnFilters(displayedFiles, colFilters, fsColGetters).map((file, idx) => {
                       const isSelected = selectedFile?.full_path === file.full_path;
                       const resolvedRowPath = resolveFileTargetPath(file);
                       return (
@@ -1447,6 +1490,27 @@ export const FileSystemView: React.FC<FileSystemViewProps> = ({
           {caseId} :: {selectedNodeLabel} ({selectedFolderPath || '.'})
         </span>
       </div>
+
+      {activeFilterPopover && (
+        <ColumnFilterPopover
+          columnName={activeFilterPopover.colKey}
+          displayLabel={activeFilterPopover.label}
+          localItems={buildDistinctItems(displayedFiles, fsColGetters[activeFilterPopover.colKey] || (() => ''))}
+          currentFilterValues={colFilters[activeFilterPopover.colKey]}
+          onApplyFilter={(col, vals) =>
+            setColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+          }
+          onClearFilter={(col) =>
+            setColFilters((prev) => {
+              const next = { ...prev };
+              delete next[col];
+              return next;
+            })
+          }
+          onClose={() => setActiveFilterPopover(null)}
+          position={activeFilterPopover.position}
+        />
+      )}
 
       {contextMenu && (
         <RowContextMenu
