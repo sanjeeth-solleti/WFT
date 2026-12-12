@@ -9,6 +9,12 @@ import {
   useDisplayTz,
 } from '../utils/displayTime';
 import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
+import {
   LayoutDashboard,
   Layers,
   Clock,
@@ -66,6 +72,41 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
 }) => {
   useDisplayTz();
   const [dashboard, setDashboard] = useState<CaseDashboardResponse | null>(null);
+  const [partFilters, setPartFilters] = useState<Record<string, string[]>>({});
+  const [vssFilters, setVssFilters] = useState<Record<string, string[]>>({});
+  const [toolFilters, setToolFilters] = useState<Record<string, string[]>>({});
+  const [activeDashFilter, setActiveDashFilter] = useState<{
+    table: 'part' | 'vss' | 'tool';
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+  const openDashFilter = (
+    table: 'part' | 'vss' | 'tool',
+    colKey: string,
+    label: string,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveDashFilter({ table, colKey, label, position: { top: rect.bottom + 6, left: rect.left } });
+  };
+  const partGetters: Record<string, (p: any) => unknown> = {
+    part_index: (p) => `P${p.part_index ?? p.index ?? ''}`,
+    label: (p) => p.label || p.description || p.desc || 'Volume',
+    fs_type: (p) => p.fs_type || 'NTFS',
+    size_bytes: (p) => p.size_bytes ?? 0,
+  };
+  const vssGetters: Record<string, (v: any) => unknown> = {
+    vss_index: (v) => `VSS #${v.vss_index ?? v.vss_id ?? ''}`,
+    creation_time: (v) => formatArtifactTimestampSec(v.creation_time || v.timestamp_utc) || '—',
+    files_staged: (v) => v.files_staged ?? v.file_count ?? 0,
+  };
+  const toolGetters: Record<string, (t: any) => unknown> = {
+    module_name: (t) => t.module_name || t.tool || t.name || '',
+    status: (t) => String(t.status || 'SUCCESS').toUpperCase(),
+    row_count: (t) => t.row_count ?? t.records_ingested ?? 0,
+    duration_ms: (t) => (t.duration_ms !== undefined ? `${(t.duration_ms / 1000).toFixed(2)}s` : ''),
+  };
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isExportingHtml, setIsExportingHtml] = useState<boolean>(false);
@@ -494,14 +535,28 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
                 <table className="w-full text-left text-[11px] font-mono border-collapse">
                   <thead className="bg-inset text-[10px] uppercase text-dim border-b border-line2">
                     <tr>
-                      <th className="py-1 px-2">#</th>
-                      <th className="py-1 px-2">Label / Description</th>
-                      <th className="py-1 px-2">FS</th>
-                      <th className="py-1 px-2 text-right">Size</th>
+                      {[
+                        { key: 'part_index', label: '#', cls: 'py-1 px-2' },
+                        { key: 'label', label: 'Label / Description', cls: 'py-1 px-2' },
+                        { key: 'fs_type', label: 'FS', cls: 'py-1 px-2' },
+                        { key: 'size_bytes', label: 'Size', cls: 'py-1 px-2 text-right' },
+                      ].map((col) => (
+                        <th key={col.key} className={col.cls}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span>{col.label}</span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(partFilters[col.key]?.length)}
+                              onOpen={(k, e) => openDashFilter('part', k, col.label, e)}
+                            />
+                          </div>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
-                    {partitions.map((part, idx) => (
+                    {applyLocalColumnFilters(partitions, partFilters, partGetters).map((part, idx) => (
                       <tr key={idx} className="hover:bg-panel2/40">
                         <td className="py-1 px-2 font-bold text-accent">
                           P{part.part_index ?? part.index ?? idx}
@@ -535,13 +590,27 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
                 <table className="w-full text-left text-[11px] font-mono border-collapse">
                   <thead className="bg-inset text-[10px] uppercase text-dim border-b border-line2">
                     <tr>
-                      <th className="py-1 px-2">VSS</th>
-                      <th className="py-1 px-2">Creation Time ({displayTzLabel()})</th>
-                      <th className="py-1 px-2 text-right">Staged</th>
+                      {[
+                        { key: 'vss_index', label: 'VSS', cls: 'py-1 px-2' },
+                        { key: 'creation_time', label: `Creation Time (${displayTzLabel()})`, cls: 'py-1 px-2' },
+                        { key: 'files_staged', label: 'Staged', cls: 'py-1 px-2 text-right' },
+                      ].map((col) => (
+                        <th key={col.key} className={col.cls}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span>{col.label}</span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(vssFilters[col.key]?.length)}
+                              onOpen={(k, e) => openDashFilter('vss', k, col.label, e)}
+                            />
+                          </div>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
-                    {shadowCopies.map((vss, idx) => (
+                    {applyLocalColumnFilters(shadowCopies, vssFilters, vssGetters).map((vss, idx) => (
                       <tr key={idx} className="hover:bg-panel2/40">
                         <td className="py-1 px-2 font-bold text-purple-600 dark:text-purple-400">
                           VSS #{vss.vss_index ?? vss.vss_id ?? idx + 1}
@@ -708,14 +777,28 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
               <table className="w-full text-left text-[11px] font-mono border-collapse">
                 <thead className="sticky top-0 bg-inset text-[10px] uppercase text-dim border-b border-line2">
                   <tr>
-                    <th className="py-1.5 px-2">Tool / Parser</th>
-                    <th className="py-1.5 px-2">Status</th>
-                    <th className="py-1.5 px-2 text-right">Rows</th>
-                    <th className="py-1.5 px-2 text-right">Duration</th>
+                    {[
+                      { key: 'module_name', label: 'Tool / Parser', cls: 'py-1.5 px-2' },
+                      { key: 'status', label: 'Status', cls: 'py-1.5 px-2' },
+                      { key: 'row_count', label: 'Rows', cls: 'py-1.5 px-2 text-right' },
+                      { key: 'duration_ms', label: 'Duration', cls: 'py-1.5 px-2 text-right' },
+                    ].map((col) => (
+                      <th key={col.key} className={col.cls}>
+                        <div className="flex items-center justify-between gap-1">
+                          <span>{col.label}</span>
+                          <ColumnFilterButton
+                            columnKey={col.key}
+                            label={col.label}
+                            isActive={Boolean(toolFilters[col.key]?.length)}
+                            onOpen={(k, e) => openDashFilter('tool', k, col.label, e)}
+                          />
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {toolSummary.map((item, idx) => {
+                  {applyLocalColumnFilters(toolSummary, toolFilters, toolGetters).map((item, idx) => {
                     const st = String(item.status || 'SUCCESS').toUpperCase();
                     const isOk = st.includes('SUCCESS') || st.includes('OK') || st.includes('COMPLET');
                     const isErr = st.includes('ERR') || st.includes('FAIL');
@@ -1003,6 +1086,45 @@ export const CaseDashboard: React.FC<CaseDashboardProps> = ({
             ))}
           </div>
         </div>
+      )}
+
+      {activeDashFilter && (
+        <ColumnFilterPopover
+          columnName={activeDashFilter.colKey}
+          displayLabel={activeDashFilter.label}
+          localItems={
+            activeDashFilter.table === 'part'
+              ? buildDistinctItems(partitions, partGetters[activeDashFilter.colKey] || (() => ''))
+              : activeDashFilter.table === 'vss'
+              ? buildDistinctItems(shadowCopies, vssGetters[activeDashFilter.colKey] || (() => ''))
+              : buildDistinctItems(toolSummary, toolGetters[activeDashFilter.colKey] || (() => ''))
+          }
+          currentFilterValues={
+            activeDashFilter.table === 'part'
+              ? partFilters[activeDashFilter.colKey]
+              : activeDashFilter.table === 'vss'
+              ? vssFilters[activeDashFilter.colKey]
+              : toolFilters[activeDashFilter.colKey]
+          }
+          onApplyFilter={(col, vals) => {
+            const clean = vals.map((v) => String(v ?? ''));
+            if (activeDashFilter.table === 'part') setPartFilters((p) => ({ ...p, [col]: clean }));
+            else if (activeDashFilter.table === 'vss') setVssFilters((p) => ({ ...p, [col]: clean }));
+            else setToolFilters((p) => ({ ...p, [col]: clean }));
+          }}
+          onClearFilter={(col) => {
+            const rm = (p: Record<string, string[]>) => {
+              const next = { ...p };
+              delete next[col];
+              return next;
+            };
+            if (activeDashFilter.table === 'part') setPartFilters(rm);
+            else if (activeDashFilter.table === 'vss') setVssFilters(rm);
+            else setToolFilters(rm);
+          }}
+          onClose={() => setActiveDashFilter(null)}
+          position={activeDashFilter.position}
+        />
       )}
     </div>
   );
