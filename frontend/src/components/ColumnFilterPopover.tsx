@@ -10,9 +10,11 @@ import {
 import { apiClient, DistinctValueItem } from '../api/client';
 
 interface ColumnFilterPopoverProps {
-  caseId: string;
-  tableName: string;
+  caseId?: string;
+  tableName?: string;
   columnName: string;
+  displayLabel?: string;
+  localItems?: DistinctValueItem[];
   currentFilterValues: unknown[] | undefined;
   onApplyFilter: (columnName: string, selectedValues: unknown[]) => void;
   onClearFilter: (columnName: string) => void;
@@ -20,18 +22,89 @@ interface ColumnFilterPopoverProps {
   position?: { top: number; left: number };
 }
 
+export function buildDistinctItems<T>(
+  rows: T[],
+  getter: (row: T) => unknown
+): DistinctValueItem[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const raw = getter(r);
+    const key = raw === null || raw === undefined ? '' : String(raw);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 500)
+    .map(([value, count]) => ({ value, count }));
+}
+
+export function applyLocalColumnFilters<T>(
+  rows: T[],
+  filters: Record<string, string[]>,
+  getters: Record<string, (row: T) => unknown>
+): T[] {
+  const activeEntries = Object.entries(filters).filter(
+    ([, vals]) => Array.isArray(vals) && vals.length > 0
+  );
+  if (activeEntries.length === 0) return rows;
+  const activeSets = activeEntries.map(([col, vals]) => ({
+    getter: getters[col],
+    allowed: new Set(vals.map((v) => String(v ?? ''))),
+  }));
+  return rows.filter((row) =>
+    activeSets.every(({ getter, allowed }) => {
+      if (!getter) return true;
+      const raw = getter(row);
+      const key = raw === null || raw === undefined ? '' : String(raw);
+      return allowed.has(key);
+    })
+  );
+}
+
+interface ColumnFilterButtonProps {
+  columnKey: string;
+  label?: string;
+  isActive: boolean;
+  onOpen: (columnKey: string, e: React.MouseEvent<HTMLButtonElement>) => void;
+}
+
+export const ColumnFilterButton: React.FC<ColumnFilterButtonProps> = ({
+  columnKey,
+  label,
+  isActive,
+  onOpen,
+}) => (
+  <button
+    type="button"
+    onClick={(e) => {
+      e.stopPropagation();
+      onOpen(columnKey, e);
+    }}
+    title={isActive ? `Filtered: ${label || columnKey} (click to edit)` : `Filter ${label || columnKey}`}
+    className={`inline-flex items-center justify-center p-0.5 rounded transition-colors cursor-pointer shrink-0 ml-1 ${
+      isActive
+        ? 'bg-accent/20 text-accent ring-1 ring-accent/50'
+        : 'text-dim/70 hover:text-ink hover:bg-panel2'
+    }`}
+  >
+    <Filter className="w-3 h-3" />
+  </button>
+);
+
 export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
   caseId,
   tableName,
   columnName,
+  displayLabel,
+  localItems,
   currentFilterValues,
   onApplyFilter,
   onClearFilter,
   onClose,
   position,
 }) => {
-  const [items, setItems] = useState<DistinctValueItem[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [items, setItems] = useState<DistinctValueItem[]>(localItems ?? []);
+  const [isLoading, setIsLoading] = useState<boolean>(!localItems);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedSet, setSelectedSet] = useState<Set<string>>(() => {
@@ -40,12 +113,26 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
     }
     return new Set();
   });
-  const [isInitialSelectionAll, setIsInitialSelectionAll] = useState<boolean>(
+  const [isInitialSelectionAll] = useState<boolean>(
     !currentFilterValues || currentFilterValues.length === 0
   );
 
-  // Fetch distinct values on mount
+  // Fetch distinct values on mount (or use localItems when provided)
   useEffect(() => {
+    if (localItems) {
+      setItems(localItems);
+      setIsLoading(false);
+      setError(null);
+      if (isInitialSelectionAll) {
+        setSelectedSet(new Set(localItems.map((item) => String(item.value ?? ''))));
+      }
+      return;
+    }
+    if (!caseId || !tableName) {
+      setItems([]);
+      setIsLoading(false);
+      return;
+    }
     let isMounted = true;
     setIsLoading(true);
     setError(null);
@@ -70,7 +157,7 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [caseId, tableName, columnName, isInitialSelectionAll]);
+  }, [caseId, tableName, columnName, localItems, isInitialSelectionAll]);
 
   const filteredItems = useMemo(() => {
     if (!searchQuery.trim()) return items;
@@ -162,7 +249,7 @@ export const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <Filter className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="font-bold truncate text-ink uppercase tracking-wide text-xs">
-              Filter: {columnName}
+              Filter: {displayLabel || columnName}
             </span>
           </div>
           <button
