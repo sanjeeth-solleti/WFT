@@ -363,6 +363,9 @@ async def add_pna_and_cors_headers(request, call_next):
             _schedule_idle_db_release()
 
 
+from fastapi.middleware.gzip import GZipMiddleware
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(ForensicSecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -988,6 +991,10 @@ def ensure_case_exists(
 # ---------------------------------------------------------------------------
 # 0. Cases Listing & Deletion
 # ---------------------------------------------------------------------------
+_case_list_meta_cache: Dict[str, Tuple[int, float, int, int, int, int, bool]] = {}
+_case_list_meta_lock = threading.Lock()
+
+
 @app.get("/api/cases", summary="List all cases in the cases directory")
 def list_cases() -> Dict[str, Any]:
     """
@@ -1052,49 +1059,73 @@ def list_cases() -> Dict[str, Any]:
         if is_running_cid:
             has_case_activity = True
         elif has_db:
-            case_lk = DuckDBManager.get_lock(cid)
-            acquired = case_lk.acquire(timeout=0.05)
-            if not acquired:
-                has_case_activity = True
+            wal_path = Path(str(db_path) + ".wal")
+            try:
+                db_st = db_path.stat()
+                db_mtime = db_st.st_mtime
+                wal_sz = wal_path.stat().st_size if wal_path.exists() else 0
+            except OSError:
+                db_mtime = 0.0
+                wal_sz = 0
+            cache_key = str(db_path).lower()
+            cached = None
+            with _case_list_meta_lock:
+                c_ent = _case_list_meta_cache.get(cache_key)
+                if c_ent is not None and c_ent[0] == db_size and c_ent[1] == db_mtime and c_ent[2] == wal_sz:
+                    cached = c_ent
+            if cached is not None:
+                total_artifacts, timeline_count, connections_count, has_case_activity = (
+                    cached[3], cached[4], cached[5], cached[6]
+                )
             else:
-                was_open_before = DuckDBManager.has_connection(cid)
-                try:
-                    conn = DuckDBManager.get_connection(cid, read_only=True)
-                    cursor = conn.cursor()
-                    existing_tables = {
-                        r[0]
-                        for r in cursor.execute(
-                            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
-                        ).fetchall()
-                    }
-                    if "artifact_registry" in existing_tables:
-                        reg_res = cursor.execute(
-                            "SELECT COALESCE(SUM(row_count), 0) FROM artifact_registry WHERE row_count > 0;"
-                        ).fetchone()
-                        total_artifacts = int(reg_res[0] or 0) if reg_res else 0
-                    if "master_timeline" in existing_tables:
-                        tl_res = cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone()
-                        timeline_count = int(tl_res[0] or 0) if tl_res else 0
-                    if "entity_connections" in existing_tables:
-                        ent_res = cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone()
-                        connections_count = int(ent_res[0] or 0) if ent_res else 0
-                    if "processing_logs" in existing_tables:
-                        log_cnt = cursor.execute("SELECT COUNT(*) FROM processing_logs;").fetchone()
-                        if log_cnt and int(log_cnt[0] or 0) > 0:
-                            has_case_activity = True
-                    if "case_metadata" in existing_tables:
-                        meta_cnt = cursor.execute("SELECT COUNT(*) FROM case_metadata;").fetchone()
-                        if meta_cnt and int(meta_cnt[0] or 0) > 0:
-                            has_case_activity = True
-                except Exception as ex:
-                    print(f"[API] Warning reading metadata for case {cid}: {ex}")
-                finally:
-                    if not was_open_before and not is_running_cid:
-                        try:
-                            DuckDBManager.close_connection(cid)
-                        except Exception:
-                            pass
-                    case_lk.release()
+                case_lk = DuckDBManager.get_lock(cid)
+                acquired = case_lk.acquire(timeout=0.05)
+                if not acquired:
+                    has_case_activity = True
+                else:
+                    was_open_before = DuckDBManager.has_connection(cid)
+                    try:
+                        conn = DuckDBManager.get_connection(cid, read_only=True)
+                        cursor = conn.cursor()
+                        existing_tables = {
+                            r[0]
+                            for r in cursor.execute(
+                                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+                            ).fetchall()
+                        }
+                        if "artifact_registry" in existing_tables:
+                            reg_res = cursor.execute(
+                                "SELECT COALESCE(SUM(row_count), 0) FROM artifact_registry WHERE row_count > 0;"
+                            ).fetchone()
+                            total_artifacts = int(reg_res[0] or 0) if reg_res else 0
+                        if "master_timeline" in existing_tables:
+                            tl_res = cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone()
+                            timeline_count = int(tl_res[0] or 0) if tl_res else 0
+                        if "entity_connections" in existing_tables:
+                            ent_res = cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone()
+                            connections_count = int(ent_res[0] or 0) if ent_res else 0
+                        if "processing_logs" in existing_tables:
+                            log_cnt = cursor.execute("SELECT COUNT(*) FROM processing_logs;").fetchone()
+                            if log_cnt and int(log_cnt[0] or 0) > 0:
+                                has_case_activity = True
+                        if "case_metadata" in existing_tables:
+                            meta_cnt = cursor.execute("SELECT COUNT(*) FROM case_metadata;").fetchone()
+                            if meta_cnt and int(meta_cnt[0] or 0) > 0:
+                                has_case_activity = True
+                        with _case_list_meta_lock:
+                            _case_list_meta_cache[cache_key] = (
+                                db_size, db_mtime, wal_sz,
+                                total_artifacts, timeline_count, connections_count, has_case_activity,
+                            )
+                    except Exception as ex:
+                        print(f"[API] Warning reading metadata for case {cid}: {ex}")
+                    finally:
+                        if not was_open_before and not is_running_cid:
+                            try:
+                                DuckDBManager.close_connection(cid)
+                            except Exception:
+                                pass
+                        case_lk.release()
 
         # Skip and clean up empty 0-row phantom target folders that have never processed a case
         job_state = get_job_status(cid).get("status")
