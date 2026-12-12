@@ -19,6 +19,12 @@ import {
 } from '../api/client';
 import { useResizable, ResizeHandle } from './ResizeHandle';
 import { RowContextMenu } from './RowContextMenu';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 import { CANONICAL_WFT_CATEGORIES } from './SidebarTree';
 import {
   formatArtifactTimestamp,
@@ -117,6 +123,38 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
     row: Record<string, any>;
     cellValue?: unknown;
   } | null>(null);
+
+  // Column Header Filters
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const [activeFilterPopover, setActiveFilterPopover] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+
+  const openColFilter = useCallback((colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveFilterPopover({
+      colKey,
+      label,
+      position: { top: rect.bottom + 6, left: rect.left },
+    });
+  }, []);
+
+  const timelineColGetters = useMemo<Record<string, (ev: TimelineEvent) => unknown>>(
+    () => ({
+      timestamp_utc: (ev) => ev.timestamp_utc || '',
+      macb: (ev) => {
+        const f = deriveMacbFlags(ev);
+        return (['M', 'A', 'C', 'B'] as const).map((k) => (f[k] ? k : '.')).join('');
+      },
+      event_type: (ev) => (ev as any).event_type || ev.timestamp_type || ev.source_table || '',
+      category: (ev) => ev.category || '',
+      artifact_name: (ev) => ev.artifact_name || '',
+      summary: (ev) => ev.summary || '',
+    }),
+    []
+  );
 
   // Resizable Right Event Inspector Pane
   const containerRef = useRef<HTMLDivElement>(null);
@@ -590,17 +628,39 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
                       className="py-2 px-3 w-48 font-semibold cursor-pointer hover:text-accent select-none"
                       title="Click to toggle chronological sort direction"
                     >
-                      Timestamp (UTC) {sortDir === 'desc' ? '↓' : '↑'}
+                      <div className="flex items-center justify-between gap-1">
+                        <span>Timestamp (UTC) {sortDir === 'desc' ? '↓' : '↑'}</span>
+                        <ColumnFilterButton
+                          columnKey="timestamp_utc"
+                          label="Timestamp"
+                          isActive={Boolean(colFilters.timestamp_utc?.length)}
+                          onOpen={(k, e) => openColFilter(k, 'Timestamp', e)}
+                        />
+                      </div>
                     </th>
-                    <th className="py-2 px-2 w-24 font-semibold">MACB</th>
-                    <th className="py-2 px-2 w-36 font-semibold">Type</th>
-                    <th className="py-2 px-2 w-32 font-semibold">Category</th>
-                    <th className="py-2 px-2 w-48 font-semibold">Primary Entity</th>
-                    <th className="py-2 px-3 font-semibold">Event Summary</th>
+                    {[
+                      { key: 'macb', label: 'MACB', cls: 'py-2 px-2 w-24 font-semibold' },
+                      { key: 'event_type', label: 'Type', cls: 'py-2 px-2 w-36 font-semibold' },
+                      { key: 'category', label: 'Category', cls: 'py-2 px-2 w-32 font-semibold' },
+                      { key: 'artifact_name', label: 'Primary Entity', cls: 'py-2 px-2 w-48 font-semibold' },
+                      { key: 'summary', label: 'Event Summary', cls: 'py-2 px-3 font-semibold' },
+                    ].map((col) => (
+                      <th key={col.key} className={col.cls}>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate">{col.label}</span>
+                          <ColumnFilterButton
+                            columnKey={col.key}
+                            label={col.label}
+                            isActive={Boolean(colFilters[col.key]?.length)}
+                            onOpen={(k, e) => openColFilter(k, col.label, e)}
+                          />
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {displayedEvents.map((event) => {
+                  {applyLocalColumnFilters(displayedEvents, colFilters, timelineColGetters).map((event) => {
                     const isSelected = selectedEvent?.timeline_id === event.timeline_id;
                     const macbFlags = deriveMacbFlags(event);
                     return (
@@ -867,6 +927,28 @@ export const TimelineExplorer: React.FC<TimelineExplorerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Column Header Filter Popover */}
+      {activeFilterPopover && (
+        <ColumnFilterPopover
+          columnName={activeFilterPopover.colKey}
+          displayLabel={activeFilterPopover.label}
+          localItems={buildDistinctItems(displayedEvents, timelineColGetters[activeFilterPopover.colKey] || (() => ''))}
+          currentFilterValues={colFilters[activeFilterPopover.colKey]}
+          onApplyFilter={(col, vals) =>
+            setColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+          }
+          onClearFilter={(col) =>
+            setColFilters((prev) => {
+              const next = { ...prev };
+              delete next[col];
+              return next;
+            })
+          }
+          onClose={() => setActiveFilterPopover(null)}
+          position={activeFilterPopover.position}
+        />
+      )}
 
       {/* Native Magnet AXIOM-style Right-Click Forensic Context Menu */}
       {contextMenu && (
