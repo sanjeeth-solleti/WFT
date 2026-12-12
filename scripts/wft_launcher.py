@@ -1038,11 +1038,10 @@ def run_native_qt_window(url: str) -> int:
             except Exception:
                 pass
 
-        # Hardware GPU compositing can trigger GLES3/GLES2 context virtualization
-        # errors and access-violation crashes (0xC0000005) in QtWebEngine on Windows.
-        # Use ANGLE SwiftShader software rendering over D3D11 RHI by default
-        # (clean zero-error startup); opt back into hardware GPU with WFT_ENABLE_GPU=1.
-        gpu_disabled = os.environ.get("WFT_ENABLE_GPU", "").strip() != "1"
+        # Use hardware GPU acceleration over D3D11 ANGLE by default for smooth 60fps UI
+        # rendering on large forensic tables (50+ CSS animations/backdrop-blurs lag badly
+        # under CPU SwiftShader). Opt into software SwiftShader with WFT_DISABLE_GPU=1.
+        gpu_disabled = os.environ.get("WFT_DISABLE_GPU", "").strip() == "1"
         if gpu_disabled:
             os.environ.setdefault("QSG_RHI_BACKEND", "d3d11")
             existing_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
@@ -1053,6 +1052,14 @@ def run_native_qt_window(url: str) -> int:
                 "--enable-unsafe-swiftshader",
                 "--disable-gpu-compositing",
             ):
+                if fl not in parts:
+                    parts.append(fl)
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(parts)
+        else:
+            os.environ.setdefault("QSG_RHI_BACKEND", "d3d11")
+            existing_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").strip()
+            parts = existing_flags.split() if existing_flags else []
+            for fl in ("--use-gl=angle", "--use-angle=d3d11", "--ignore-gpu-blocklist"):
                 if fl not in parts:
                     parts.append(fl)
             os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(parts)
@@ -1092,7 +1099,8 @@ def run_native_qt_window(url: str) -> int:
 
         profile = QWebEngineProfile.defaultProfile()
         try:
-            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.NoCache)
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+            profile.setHttpCacheMaximumSize(64 * 1024 * 1024)
         except Exception:
             pass
 
