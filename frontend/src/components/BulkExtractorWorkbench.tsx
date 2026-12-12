@@ -22,6 +22,12 @@ import {
 } from 'lucide-react';
 import { apiClient, TableDataResponse } from '../api/client';
 import { useResizable, ResizeHandle } from './ResizeHandle';
+import {
+  ColumnFilterPopover,
+  ColumnFilterButton,
+  buildDistinctItems,
+  applyLocalColumnFilters,
+} from './ColumnFilterPopover';
 
 interface BulkExtractorWorkbenchProps {
   caseId: string;
@@ -116,6 +122,34 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
   const [pageSize] = useState(200);
   const [selectedRow, setSelectedRow] = useState<Record<string, any> | null>(null);
   const [copiedFeature, setCopiedFeature] = useState(false);
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const [activeFilterPopover, setActiveFilterPopover] = useState<{
+    colKey: string;
+    label: string;
+    position: { top: number; left: number };
+  } | null>(null);
+
+  const openColFilter = useCallback((colKey: string, label: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActiveFilterPopover({
+      colKey,
+      label,
+      position: { top: rect.bottom + 6, left: rect.left },
+    });
+  }, []);
+
+  const beColGetters = useMemo<Record<string, (r: Record<string, any>) => unknown>>(
+    () => ({
+      _row_id: (r) => r._row_id ?? '',
+      scanner: (r) => r.scanner || r.feature_type || '',
+      offset_str: (r) => r.offset_str || r.byte_offset || '',
+      feature: (r) => r.feature || r.feature_value || r.key || '',
+      context: (r) => r.context || '',
+      source_file: (r) => r.source_file || '',
+      count: (r) => r.count ?? r.frequency ?? 0,
+    }),
+    []
+  );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fetchGeneration = useRef(0);
@@ -420,16 +454,30 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
                 <table className="w-full text-left text-xs border-collapse select-text">
                   <thead className="sticky top-0 bg-inset text-[11px] font-mono uppercase text-dim dark:text-dim border-b border-line select-none">
                     <tr>
-                      <th className="py-2 px-3 w-16">#</th>
-                      <th className="py-2 px-3 w-36">Scanner</th>
-                      <th className="py-2 px-3 w-40">Byte Offset</th>
-                      <th className="py-2 px-3">Extracted Feature / IOC</th>
-                      <th className="py-2 px-3">Flanking Context</th>
-                      <th className="py-2 px-3 w-36">Source File</th>
+                      {[
+                        { key: '_row_id', label: '#', cls: 'py-2 px-3 w-16' },
+                        { key: 'scanner', label: 'Scanner', cls: 'py-2 px-3 w-36' },
+                        { key: 'offset_str', label: 'Byte Offset', cls: 'py-2 px-3 w-40' },
+                        { key: 'feature', label: 'Extracted Feature / IOC', cls: 'py-2 px-3' },
+                        { key: 'context', label: 'Flanking Context', cls: 'py-2 px-3' },
+                        { key: 'source_file', label: 'Source File', cls: 'py-2 px-3 w-36' },
+                      ].map((col) => (
+                        <th key={col.key} className={col.cls}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate">{col.label}</span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(colFilters[col.key]?.length)}
+                              onOpen={(k, e) => openColFilter(k, col.label, e)}
+                            />
+                          </div>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line font-mono">
-                    {rows.map((r: Record<string, any>, idx: number) => {
+                    {applyLocalColumnFilters(rows, colFilters, beColGetters).map((r: Record<string, any>, idx: number) => {
                       const rowId = Number(r._row_id ?? idx + 1 + page * pageSize);
                       const sc = String(r.scanner || r.feature_type || '');
                       const feat = String(r.feature || r.feature_value || '');
@@ -498,15 +546,29 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
                 <table className="w-full text-left text-xs border-collapse select-text">
                   <thead className="sticky top-0 bg-inset text-[11px] font-mono uppercase text-dim dark:text-dim border-b border-line select-none">
                     <tr>
-                      <th className="py-2 px-3 w-16">#</th>
-                      <th className="py-2 px-3 w-40">Scanner</th>
-                      <th className="py-2 px-3 w-32 text-right">Hit Count</th>
-                      <th className="py-2 px-3">Aggregated Feature / IOC</th>
-                      <th className="py-2 px-3 w-44">Histogram File</th>
+                      {[
+                        { key: '_row_id', label: '#', cls: 'py-2 px-3 w-16' },
+                        { key: 'scanner', label: 'Scanner', cls: 'py-2 px-3 w-40' },
+                        { key: 'count', label: 'Hit Count', cls: 'py-2 px-3 w-32 text-right' },
+                        { key: 'feature', label: 'Aggregated Feature / IOC', cls: 'py-2 px-3' },
+                        { key: 'source_file', label: 'Histogram File', cls: 'py-2 px-3 w-44' },
+                      ].map((col) => (
+                        <th key={col.key} className={col.cls}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate">{col.label}</span>
+                            <ColumnFilterButton
+                              columnKey={col.key}
+                              label={col.label}
+                              isActive={Boolean(colFilters[col.key]?.length)}
+                              onOpen={(k, e) => openColFilter(k, col.label, e)}
+                            />
+                          </div>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line font-mono">
-                    {rows.map((r: Record<string, any>, idx: number) => {
+                    {applyLocalColumnFilters(rows, colFilters, beColGetters).map((r: Record<string, any>, idx: number) => {
                       const rowId = Number(r._row_id ?? idx + 1 + page * pageSize);
                       const sc = String(r.scanner || '');
                       const cnt = Number(r.count ?? r.frequency ?? 0);
@@ -696,6 +758,27 @@ export const BulkExtractorWorkbench: React.FC<BulkExtractorWorkbenchProps> = ({
           )}
         </div>
       </div>
+
+      {activeFilterPopover && (
+        <ColumnFilterPopover
+          columnName={activeFilterPopover.colKey}
+          displayLabel={activeFilterPopover.label}
+          localItems={buildDistinctItems(rows, beColGetters[activeFilterPopover.colKey] || (() => ''))}
+          currentFilterValues={colFilters[activeFilterPopover.colKey]}
+          onApplyFilter={(col, vals) =>
+            setColFilters((prev) => ({ ...prev, [col]: vals.map((v) => String(v ?? '')) }))
+          }
+          onClearFilter={(col) =>
+            setColFilters((prev) => {
+              const next = { ...prev };
+              delete next[col];
+              return next;
+            })
+          }
+          onClose={() => setActiveFilterPopover(null)}
+          position={activeFilterPopover.position}
+        />
+      )}
     </div>
   );
 };
