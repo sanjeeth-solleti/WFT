@@ -1722,83 +1722,22 @@ class FileEnrichmentEngine:
                     cached_rule_tuples: List[Tuple[Any, ...]] = []
                     scanner = _get_thread_scanner()
                     try:
-                        scan_results = scanner.scan(data)
-                        matching_rules = list(scan_results.matching_rules)
-                    except Exception as scan_err:
+                        matched_rule_names, file_offsets_list, cached_rule_tuples = _scan_layers(
+                            scanner, data, file_path.suffix.lower(), _log_fn=self._log
+                        )
+                    except Exception as layer_err:
                         self._log(
-                            f"Warning: YARA-X scan skipped on {file_path.name} ({scan_err})",
+                            f"Warning: layered YARA scan failed on {file_path.name} ({layer_err}); using plain scan",
                             level="WARNING",
                         )
-                        matching_rules = []
-
-                    for rule in matching_rules:
-                        rule_name = rule.identifier
-                        rule_ns = rule.namespace or "default"
-                        matched_rule_names.append(rule_name)
-
-                        meta_dict = dict(rule.metadata) if hasattr(rule, "metadata") else {}
-                        severity = str(meta_dict.get("severity", "High"))
-                        cat = str(meta_dict.get("category", "Malware & YARA"))
-                        desc = str(meta_dict.get("description", f"Rule {rule_name} matched"))
-                        mitre = str(meta_dict.get("mitre_attack", ""))
-
-                        primary_pat_id = "condition"
-                        primary_offset = 0
-                        primary_length = 0
-                        primary_hex = ""
-                        total_rule_matches = 0
-                        rule_offsets_recorded = 0
-
-                        for pattern in rule.patterns:
-                            pat_matches = list(pattern.matches)
-                            if not pat_matches:
-                                continue
-                            pat_id = pattern.identifier
-                            for match in pat_matches:
-                                total_rule_matches += 1
-                                offset = int(match.offset)
-                                length = int(match.length)
-                                if total_rule_matches == 1:
-                                    primary_pat_id = pat_id
-                                    primary_offset = offset
-                                    primary_length = length
-                                    primary_hex = data[offset : offset + min(length, 256)].hex()
-                                if rule_offsets_recorded < 25:
-                                    rule_offsets_recorded += 1
-                                    match_hex = data[offset : offset + min(length, 128)].hex()
-                                    file_offsets_list.append(
-                                        {
-                                            "rule": rule_name,
-                                            "identifier": pat_id,
-                                            "offset": offset,
-                                            "length": length,
-                                            "data_hex": match_hex,
-                                            "severity": severity,
-                                            "category": cat,
-                                            "description": desc,
-                                            "mitre_attack": mitre,
-                                        }
-                                    )
-
-                        desc_with_count = (
-                            f"{desc} ({total_rule_matches} pattern matches)"
-                            if total_rule_matches > 1
-                            else desc
-                        )
-                        cached_rule_tuples.append(
-                            (
-                                rule_name,
-                                rule_ns,
-                                primary_pat_id,
-                                primary_offset,
-                                primary_length,
-                                primary_hex,
-                                severity,
-                                cat,
-                                desc_with_count,
-                                mitre,
+                        try:
+                            plain_rules = list(scanner.scan(data).matching_rules)
+                            matched_rule_names, file_offsets_list, cached_rule_tuples = _collect_rule_matches(
+                                plain_rules, data, name_suffix="", skip_base_names=None
                             )
-                        )
+                        except Exception as scan_err:
+                            self._log(f"Warning: YARA-X scan skipped on {file_path.name} ({scan_err})", level="WARNING")
+                            matched_rule_names, file_offsets_list, cached_rule_tuples = [], [], []
 
                     with sha_cache_lock:
                         sha_yara_cache[sha256] = (

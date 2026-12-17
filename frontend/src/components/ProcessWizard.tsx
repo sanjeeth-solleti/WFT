@@ -100,6 +100,11 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
       { id: 'os_tasks', name: 'Scheduled Tasks (XML)', tool: 'CorporateIRParser', desc: 'Windows scheduled job definitions, triggers, and execution actions' },
       { id: 'os_powershell', name: 'PowerShell History', tool: 'CorporateIRParser', desc: 'ConsoleHost_history.txt command-line audit trail' },
       { id: 'os_wxt_activity', name: 'Windows Timeline Activities', tool: 'WxTCmd.exe', desc: 'User activity history and app engagement from ActivitiesCache.db' },
+      { id: 'os_hosts', name: 'Hosts File', tool: 'WindowsArtifactsParser', desc: 'hosts file DNS redirections' },
+      { id: 'os_defender_mplog', name: 'Defender MPLog', tool: 'WindowsArtifactsParser', desc: 'Defender detections, exclusions, remediation' },
+      { id: 'os_pca', name: 'Program Compatibility Assistant', tool: 'WindowsArtifactsParser', desc: 'PCA app launch records (Win11)' },
+      { id: 'os_sticky_notes', name: 'Sticky Notes', tool: 'WindowsArtifactsParser', desc: 'plum.sqlite notes' },
+      { id: 'os_firewall_log', name: 'Windows Firewall Log', tool: 'WindowsArtifactsParser', desc: 'pfirewall.log connections' },
     ],
   },
   {

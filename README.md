@@ -293,6 +293,11 @@ Enterprise DFIR Specialist & Security Engineer
 - **New YARA Rule Packs**: Added `rules/obfuscation_generic.yar` (encoded PS, compressed base64 stagers, charjoin/format/bxor, JS/VBS eval loaders, batch DOSfuscation, VBE, download cradles), `rules/pe_packers_anomalies.yar` (packer sections, .NET obfuscators, high-entropy sparse imports, RWX high-entropy sections), and `Loader_Process_Hollowing_Runtime_Low` in `rules/advanced_threats_evasion_exfil.yar`.
 - **Malware UI & Script Heuristics**: Fixed PowerShell `-EncodedCommand` flag/token parsing and relaxed the `.js`/`.jse` size gate (>512 KB without WSH tokens); the Malware Workbench now displays compiled YARA rule counts, surfaces YARA rule compilation errors in an amber banner, and makes the global date range filter opt-in.
 
+### New artifacts (2026.12.1)
+- **Windows Artifacts Parser (`WindowsArtifactsParser`)**: Added dedicated parsers and Process Wizard selections for Hosts File (`parsed_hosts_entries`), Windows Defender MPLog (`parsed_defender_mplog`), Program Compatibility Assistant (`parsed_pca_launches`), Sticky Notes (`parsed_sticky_notes`), and Windows Firewall Log (`parsed_firewall_log`).
+- **Layered YARA Scanning Active**: Wired `_scan_layers` directly into the YARA scan worker so container unpacking (ZIP/GZIP/OLE), multi-layer script deobfuscation, and structural obfuscation scoring run during enrichment with automatic plain-scan fallback.
+- **Startup Folder Autoruns Fix**: `parse_autoruns` now detects staged `Startup/<user>/` entries in addition to `/start menu/programs/startup/`.
+
 ### Tuning for 500 GB+ Disk Images
 
 | Variable | Recommended (500 GB+) | Purpose |

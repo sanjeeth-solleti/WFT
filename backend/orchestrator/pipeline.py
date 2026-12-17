@@ -224,6 +224,14 @@ EMAIL_IDS: Set[str] = {
     "pst", "ost", "eml", "msg", "mbox", "parsed_emails",
 }
 
+WINDOWS_ARTIFACTS_IDS: Set[str] = {
+    "windows_artifacts", "os_hosts", "hosts_file", "parsed_hosts_entries",
+    "os_defender_mplog", "defender_mplog", "parsed_defender_mplog",
+    "os_pca", "pca_launches", "parsed_pca_launches",
+    "os_sticky_notes", "sticky_notes", "parsed_sticky_notes",
+    "os_firewall_log", "firewall_log", "parsed_firewall_log",
+}
+
 ENRICHMENT_IOC_IDS: Set[str] = {"file_enrichment", "ioc", "sha256"}
 ENRICHMENT_YARA_IDS: Set[str] = {"artifact_yara_hits", "malware_yara_hits", "malware_all_detections", "yara", "malware_yara"}
 ENRICHMENT_STINGER_IDS: Set[str] = {"artifact_stinger_hits", "malware_stinger_hits", "malware_all_detections", "stinger", "trellix_stinger"}
@@ -247,6 +255,7 @@ ALL_KNOWN_SELECTION_IDS: Set[str] = (
     | MEDIA_IDS
     | DOCUMENT_IDS
     | EMAIL_IDS
+    | WINDOWS_ARTIFACTS_IDS
     | ENRICHMENT_ALL_IDS
     | {aid for _, grp, _ in EZ_TOOL_GROUPS for aid in grp}
 )
@@ -1406,6 +1415,7 @@ class ProcessingPipeline:
             FirefoxParser,
             MediaParser,
             USBDeviceCorrelator,
+            WindowsArtifactsParser,
         )
 
         parser_specs: List[Tuple[str, Any, Set[str]]] = [
@@ -1418,14 +1428,8 @@ class ProcessingPipeline:
             ("Media", MediaParser, MEDIA_IDS),
             ("Document", DocumentParser, DOCUMENT_IDS),
             ("Email", EmailParser, EMAIL_IDS),
+            ("WindowsArtifacts", WindowsArtifactsParser, WINDOWS_ARTIFACTS_IDS),
         ]
-
-        # Optional RegistryParser if M3/M2 provides it separately
-        try:
-            from backend.parsers.registry_parser import RegistryParser  # type: ignore
-            parser_specs.append(("Registry", RegistryParser, REGRIPPER_IDS))
-        except ImportError:
-            pass
 
         enabled_instances: List[Tuple[str, Any]] = []
         for name, cls, id_set in parser_specs:

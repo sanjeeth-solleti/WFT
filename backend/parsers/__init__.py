@@ -28,6 +28,7 @@ _LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
     "EmailParser": (".email_parser", "EmailParser"),
     "FirefoxParser": (".firefox_parser", "FirefoxParser"),
     "MediaParser": (".media_parser", "MediaParser"),
+    "WindowsArtifactsParser": (".windows_artifacts_parser", "WindowsArtifactsParser"),
 }
 
 for _export_name, (_rel_mod, _attr_name) in _LAZY_EXPORTS.items():
@@ -74,4 +75,5 @@ __all__ = [
     "DocumentParser",
     "EmailParser",
     "MediaParser",
+    "WindowsArtifactsParser",
 ]
