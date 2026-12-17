@@ -3606,13 +3606,32 @@ class EvidenceExtractor:
         ):
             return "wer", [f"WER/System/{'/'.join(raw_parts[7:])}"]
 
-        # 12b. Extra Windows artifacts: hosts, Defender MPLog, PCA
+        # 12b. Extra Windows artifacts: hosts, Defender MPLog, PCA, Notepad TabState, BITS, RDP Cache
         if len(low_parts) == 5 and low_parts[:4] == ("windows", "system32", "drivers", "etc") and fname_low in ("hosts", "lmhosts.sam", "networks"):
             return "hosts", [f"HostsFile/{fname}"]
         if fname_low.startswith(("mplog-", "mpdetection-")) and fname_low.endswith(".log") and ("windows defender" in fpath_low or allow_loose_folder_rules):
             return "defender", [f"Defender/{fname}"]
         if fname_low in ("pcaapplaunchdic.txt", "pcageneraldb0.txt", "pcageneraldb1.txt"):
             return "pca", [f"PCA/{fname}"]
+        if (
+            uname
+            and "microsoft.windowsnotepad_" in fpath_low
+            and "/localstate/tabstate/" in fpath_low
+            and fname_low.endswith(".bin")
+        ):
+            return "notepad_tabstate", [f"NotepadTabState/{uname}/{fname}"]
+        if (
+            len(low_parts) >= 5
+            and low_parts[:4] == ("programdata", "microsoft", "network", "downloader")
+            and fname_low.startswith("qmgr")
+        ):
+            return "bits", [f"BITS/{fname}"]
+        if (
+            uname
+            and "terminal server client/cache/" in fpath_low
+            and fname_low.endswith((".bin", ".bmc"))
+        ):
+            return "rdp_cache", [f"RDPCache/{uname}/{fname}"]
 
         # 13. WLAN Profiles: /ProgramData/Microsoft/Wlansvc/Profiles/Interfaces/<GUID>/*.xml
         if (

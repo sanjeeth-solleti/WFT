@@ -3958,6 +3958,383 @@ class NativeFallbackParser(BaseParser):
             source_tool="NativeWERParser",
         )
 
+    # 9. parsed_rdp_mru (NTUSER Terminal Server Client Default & Servers)
+    def parse_rdp_mru(self, hives: Optional[List[HiveTarget]] = None) -> int:
+        targets = hives if hives is not None else self._discover_hives()
+        records: List[Dict[str, Any]] = []
+
+        for ht in targets:
+            if ht.hive_type != "NTUSER":
+                continue
+            try:
+                with _HiveReader(ht.path) as reader:
+                    tsc = reader.get_key(r"Software\Microsoft\Terminal Server Client")
+                    if tsc is None:
+                        continue
+                    servers_map: Dict[str, Tuple[str, Optional[str], Optional[datetime]]] = {}
+                    srv_k = tsc.get_subkey("Servers")
+                    if srv_k is not None:
+                        for h_sk in srv_k.iter_subkeys():
+                            host_name = h_sk.name.strip()
+                            if not host_name:
+                                continue
+                            vmap = h_sk.value_map()
+                            uhint = _val_as_str(vmap.get("usernamehint"))
+                            servers_map[host_name.lower()] = (host_name, uhint, h_sk.last_modified)
+
+                    seen_hosts: Set[str] = set()
+                    def_k = tsc.get_subkey("Default")
+                    if def_k is not None:
+                        def_lw = def_k.last_modified
+                        for v in def_k.iter_values():
+                            vname_l = v.name.lower()
+                            if not vname_l.startswith("mru"):
+                                continue
+                            host_val = (_val_as_str(v) or "").strip()
+                            if not host_val:
+                                continue
+                            mru_ord: Optional[int] = None
+                            m_ord = re.search(r"(\d+)$", vname_l)
+                            if m_ord:
+                                try:
+                                    mru_ord = int(m_ord.group(1))
+                                except Exception:
+                                    mru_ord = None
+                            srv_info = servers_map.get(host_val.lower())
+                            uhint = srv_info[1] if srv_info else None
+                            lw = (srv_info[2] if (srv_info and srv_info[2]) else def_lw)
+                            seen_hosts.add(host_val.lower())
+                            records.append({
+                                "user": ht.username,
+                                "host": host_val,
+                                "username_hint": uhint,
+                                "mru_order": mru_ord,
+                                "last_write": lw,
+                                "source_hive": ht.display_source,
+                            })
+
+                    for h_low, (host_name, uhint, lw) in servers_map.items():
+                        if h_low in seen_hosts:
+                            continue
+                        records.append({
+                            "user": ht.username,
+                            "host": host_name,
+                            "username_hint": uhint,
+                            "mru_order": None,
+                            "last_write": lw,
+                            "source_hive": ht.display_source,
+                        })
+            except Exception as ex:
+                self._log(f"RDP MRU parse notice on {ht.path.name}: {ex}", "WARNING")
+
+        if not records:
+            return 0
+
+        ddl = self._ensure_table_columns(
+            "parsed_rdp_mru",
+            """
+            CREATE TABLE IF NOT EXISTS parsed_rdp_mru (
+                _row_id BIGINT, "user" VARCHAR, host VARCHAR,
+                username_hint VARCHAR, mru_order INTEGER,
+                last_write TIMESTAMP, source_hive VARCHAR
+            );
+            """,
+            [
+                ("user", "VARCHAR"),
+                ("host", "VARCHAR"),
+                ("username_hint", "VARCHAR"),
+                ("mru_order", "INTEGER"),
+                ("last_write", "TIMESTAMP"),
+                ("source_hive", "VARCHAR"),
+            ],
+        )
+        return self.insert_records(
+            table_name="parsed_rdp_mru",
+            records=records,
+            schema_ddl=ddl,
+            artifact_id="os_rdp_mru",
+            category="OPERATING SYSTEM",
+            display_name="RDP Connection MRU",
+            source_tool="NativeRegistryParser",
+        )
+
+    # 10. parsed_office_mru (NTUSER Software\Microsoft\Office File/Place MRU & TrustRecords)
+    def parse_office_mru(self, hives: Optional[List[HiveTarget]] = None) -> int:
+        targets = hives if hives is not None else self._discover_hives()
+        records: List[Dict[str, Any]] = []
+        ft_re = re.compile(r"\[T([0-9A-Fa-f]{16})\]")
+
+        def _parse_mru_key(
+            mru_key: _RegKeyAdapter,
+            user: Optional[str],
+            ver: str,
+            app_name: str,
+            mru_type: str,
+            src_hive: str,
+        ) -> None:
+            key_lw = mru_key.last_modified
+            for v in mru_key.iter_values():
+                vname_l = v.name.lower()
+                if not vname_l.startswith("item "):
+                    continue
+                raw_s = (_val_as_str(v) or "").strip()
+                if not raw_s:
+                    continue
+                ts_dt: Optional[datetime] = None
+                m_ft = ft_re.search(raw_s)
+                if m_ft:
+                    try:
+                        ts_dt = windows_filetime_to_datetime(int(m_ft.group(1), 16))
+                    except Exception:
+                        ts_dt = None
+                if ts_dt is None:
+                    ts_dt = key_lw
+                path_val = raw_s.split("*", 1)[1].strip() if "*" in raw_s else raw_s
+                if not path_val:
+                    continue
+                records.append({
+                    "user": user,
+                    "office_version": ver,
+                    "app": app_name,
+                    "mru_type": mru_type,
+                    "path": path_val,
+                    "last_opened": ts_dt,
+                    "source_hive": src_hive,
+                })
+
+        for ht in targets:
+            if ht.hive_type != "NTUSER":
+                continue
+            try:
+                with _HiveReader(ht.path) as reader:
+                    off_root = reader.get_key(r"Software\Microsoft\Office")
+                    if off_root is None:
+                        continue
+                    for ver_sk in off_root.iter_subkeys():
+                        ver_name = ver_sk.name.strip()
+                        if not ver_name or not ver_name[0].isdigit():
+                            continue
+                        for app_sk in ver_sk.iter_subkeys():
+                            app_name = app_sk.name.strip()
+                            if not app_name:
+                                continue
+                            for mru_sub in ("File MRU", "Place MRU"):
+                                mk = app_sk.get_subkey(mru_sub)
+                                if mk is not None:
+                                    _parse_mru_key(mk, ht.username, ver_name, app_name, mru_sub, ht.display_source)
+                            user_mru = app_sk.get_subkey("User MRU")
+                            if user_mru is not None:
+                                for um_sk in user_mru.iter_subkeys():
+                                    for mru_sub in ("File MRU", "Place MRU"):
+                                        mk = um_sk.get_subkey(mru_sub)
+                                        if mk is not None:
+                                            _parse_mru_key(mk, ht.username, ver_name, app_name, f"User {mru_sub}", ht.display_source)
+                            sec_sk = app_sk.get_subkey("Security")
+                            if sec_sk is not None:
+                                td_sk = sec_sk.get_subkey("Trusted Documents")
+                                if td_sk is not None:
+                                    tr_sk = td_sk.get_subkey("TrustRecords")
+                                    if tr_sk is not None:
+                                        tr_lw = tr_sk.last_modified
+                                        for v in tr_sk.iter_values():
+                                            if not v.name or v.name == "(default)":
+                                                continue
+                                            ts_dt: Optional[datetime] = None
+                                            raw_b = _val_as_bytes(v)
+                                            if raw_b and len(raw_b) >= 8:
+                                                try:
+                                                    ts_dt = windows_filetime_to_datetime(struct.unpack_from("<Q", raw_b, 0)[0])
+                                                except Exception:
+                                                    ts_dt = None
+                                            if ts_dt is None:
+                                                ts_dt = tr_lw
+                                            records.append({
+                                                "user": ht.username,
+                                                "office_version": ver_name,
+                                                "app": app_name,
+                                                "mru_type": "TrustRecords",
+                                                "path": v.name.strip(),
+                                                "last_opened": ts_dt,
+                                                "source_hive": ht.display_source,
+                                            })
+            except Exception as ex:
+                self._log(f"Office MRU parse notice on {ht.path.name}: {ex}", "WARNING")
+
+        if not records:
+            return 0
+
+        ddl = self._ensure_table_columns(
+            "parsed_office_mru",
+            """
+            CREATE TABLE IF NOT EXISTS parsed_office_mru (
+                _row_id BIGINT, "user" VARCHAR, office_version VARCHAR,
+                app VARCHAR, mru_type VARCHAR, path VARCHAR,
+                last_opened TIMESTAMP, source_hive VARCHAR
+            );
+            """,
+            [
+                ("user", "VARCHAR"),
+                ("office_version", "VARCHAR"),
+                ("app", "VARCHAR"),
+                ("mru_type", "VARCHAR"),
+                ("path", "VARCHAR"),
+                ("last_opened", "TIMESTAMP"),
+                ("source_hive", "VARCHAR"),
+            ],
+        )
+        return self.insert_records(
+            table_name="parsed_office_mru",
+            records=records,
+            schema_ddl=ddl,
+            artifact_id="os_office_mru",
+            category="OPERATING SYSTEM",
+            display_name="Microsoft Office MRU",
+            source_tool="NativeRegistryParser",
+        )
+
+    # 11. parsed_capability_access (SOFTWARE & NTUSER CapabilityAccessManager\ConsentStore)
+    def parse_capability_access(self, hives: Optional[List[HiveTarget]] = None) -> int:
+        targets = hives if hives is not None else self._discover_hives()
+        records: List[Dict[str, Any]] = []
+
+        def _extract_app_key(
+            app_sk: _RegKeyAdapter,
+            user: Optional[str],
+            cap_name: str,
+            app_label: str,
+            src_hive: str,
+        ) -> None:
+            vmap = app_sk.value_map()
+            st_i = _val_as_int(vmap.get("lastusedtimestart"))
+            sp_i = _val_as_int(vmap.get("lastusedtimestop"))
+            st_dt = windows_filetime_to_datetime(st_i) if (st_i and st_i > 0) else None
+            sp_dt = windows_filetime_to_datetime(sp_i) if (sp_i and sp_i > 0) else None
+            if st_dt is None and sp_dt is None:
+                return
+            records.append({
+                "user": user,
+                "capability": cap_name,
+                "app": app_label,
+                "last_used_start": st_dt,
+                "last_used_stop": sp_dt,
+                "source_hive": src_hive,
+            })
+
+        for ht in targets:
+            if ht.hive_type not in ("SOFTWARE", "NTUSER"):
+                continue
+            rel_path = (
+                r"Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+                if ht.hive_type == "SOFTWARE"
+                else r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+            )
+            try:
+                with _HiveReader(ht.path) as reader:
+                    cs_root = reader.get_key(rel_path)
+                    if cs_root is None:
+                        continue
+                    for cap_sk in cs_root.iter_subkeys():
+                        cap_name = cap_sk.name.strip()
+                        if not cap_name:
+                            continue
+                        for app_sk in cap_sk.iter_subkeys():
+                            if app_sk.name.lower() == "nonpackaged":
+                                for np_sk in app_sk.iter_subkeys():
+                                    app_label = np_sk.name.replace("#", "\\").strip()
+                                    if app_label:
+                                        _extract_app_key(np_sk, ht.username, cap_name, app_label, ht.display_source)
+                            else:
+                                app_label = app_sk.name.strip()
+                                if app_label:
+                                    _extract_app_key(app_sk, ht.username, cap_name, app_label, ht.display_source)
+            except Exception as ex:
+                self._log(f"CapabilityAccess parse notice on {ht.path.name}: {ex}", "WARNING")
+
+        if not records:
+            return 0
+
+        ddl = self._ensure_table_columns(
+            "parsed_capability_access",
+            """
+            CREATE TABLE IF NOT EXISTS parsed_capability_access (
+                _row_id BIGINT, "user" VARCHAR, capability VARCHAR,
+                app VARCHAR, last_used_start TIMESTAMP,
+                last_used_stop TIMESTAMP, source_hive VARCHAR
+            );
+            """,
+            [
+                ("user", "VARCHAR"),
+                ("capability", "VARCHAR"),
+                ("app", "VARCHAR"),
+                ("last_used_start", "TIMESTAMP"),
+                ("last_used_stop", "TIMESTAMP"),
+                ("source_hive", "VARCHAR"),
+            ],
+        )
+        return self.insert_records(
+            table_name="parsed_capability_access",
+            records=records,
+            schema_ddl=ddl,
+            artifact_id="os_capability_access",
+            category="OPERATING SYSTEM",
+            display_name="Capability Access Manager (Privacy/Device Usage)",
+            source_tool="NativeRegistryParser",
+        )
+
+    # 12. parsed_mountpoints2 (NTUSER Explorer\MountPoints2)
+    def parse_mountpoints2(self, hives: Optional[List[HiveTarget]] = None) -> int:
+        targets = hives if hives is not None else self._discover_hives()
+        records: List[Dict[str, Any]] = []
+
+        for ht in targets:
+            if ht.hive_type != "NTUSER":
+                continue
+            try:
+                with _HiveReader(ht.path) as reader:
+                    mp_root = reader.get_key(r"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2")
+                    if mp_root is None:
+                        continue
+                    for sk in mp_root.iter_subkeys():
+                        mk_name = sk.name.strip()
+                        if not mk_name:
+                            continue
+                        records.append({
+                            "user": ht.username,
+                            "mount_key": mk_name,
+                            "last_write": sk.last_modified,
+                            "source_hive": ht.display_source,
+                        })
+            except Exception as ex:
+                self._log(f"MountPoints2 parse notice on {ht.path.name}: {ex}", "WARNING")
+
+        if not records:
+            return 0
+
+        ddl = self._ensure_table_columns(
+            "parsed_mountpoints2",
+            """
+            CREATE TABLE IF NOT EXISTS parsed_mountpoints2 (
+                _row_id BIGINT, "user" VARCHAR, mount_key VARCHAR,
+                last_write TIMESTAMP, source_hive VARCHAR
+            );
+            """,
+            [
+                ("user", "VARCHAR"),
+                ("mount_key", "VARCHAR"),
+                ("last_write", "TIMESTAMP"),
+                ("source_hive", "VARCHAR"),
+            ],
+        )
+        return self.insert_records(
+            table_name="parsed_mountpoints2",
+            records=records,
+            schema_ddl=ddl,
+            artifact_id="os_mountpoints2",
+            category="OPERATING SYSTEM",
+            display_name="Explorer MountPoints2",
+            source_tool="NativeRegistryParser",
+        )
+
     # -------------------------------------------------------------------------
     # Concurrent Orchestration (`run_all` + `parse` alias)
     # -------------------------------------------------------------------------
@@ -3993,6 +4370,14 @@ class NativeFallbackParser(BaseParser):
             "parsed_registry_mru",
             "os_network_profiles",
             "parsed_network_profiles",
+            "os_rdp_mru",
+            "parsed_rdp_mru",
+            "os_office_mru",
+            "parsed_office_mru",
+            "os_capability_access",
+            "parsed_capability_access",
+            "os_mountpoints2",
+            "parsed_mountpoints2",
         }
 
         hives = self._discover_hives()
@@ -4013,6 +4398,10 @@ class NativeFallbackParser(BaseParser):
             ("parsed_bam_dam", reg_ids, lambda: self.parse_bam_dam(hives=hives)),
             ("parsed_registry_mru", reg_ids, lambda: self.parse_registry_mru(hives=hives)),
             ("parsed_network_profiles", reg_ids, lambda: self.parse_network_profiles(hives=hives)),
+            ("parsed_rdp_mru", reg_ids, lambda: self.parse_rdp_mru(hives=hives)),
+            ("parsed_office_mru", reg_ids, lambda: self.parse_office_mru(hives=hives)),
+            ("parsed_capability_access", reg_ids, lambda: self.parse_capability_access(hives=hives)),
+            ("parsed_mountpoints2", reg_ids, lambda: self.parse_mountpoints2(hives=hives)),
             ("parsed_wer_reports", reg_ids | {"os_wer_reports", "wer_reports", "parsed_wer_reports", "corporate_ir"}, self.parse_wer_reports),
         ]
 

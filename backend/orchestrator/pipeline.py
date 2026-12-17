@@ -150,6 +150,8 @@ REGRIPPER_IDS: Set[str] = {
     "view_autoruns", "view_userassist", "view_bam_dam", "view_usb_devices",
     "os_user_accounts", "os_windows_services", "os_autoruns", "os_userassist",
     "os_bam_dam", "os_registry_mru", "os_network_profiles",
+    "os_rdp_mru", "parsed_rdp_mru", "os_office_mru", "parsed_office_mru",
+    "os_capability_access", "parsed_capability_access", "os_mountpoints2", "parsed_mountpoints2",
     "user_accounts", "windows_services", "registry_mru", "network_profiles",
 }
 
@@ -230,6 +232,10 @@ WINDOWS_ARTIFACTS_IDS: Set[str] = {
     "os_pca", "pca_launches", "parsed_pca_launches",
     "os_sticky_notes", "sticky_notes", "parsed_sticky_notes",
     "os_firewall_log", "firewall_log", "parsed_firewall_log",
+    "os_wmi_persistence", "wmi_persistence", "parsed_wmi_persistence",
+    "os_notepad_tabstate", "notepad_tabstate", "parsed_notepad_tabstate",
+    "os_bits_jobs", "bits_jobs", "parsed_bits_jobs",
+    "os_rdp_cache", "rdp_cache", "parsed_rdp_cache",
 }
 
 ENRICHMENT_IOC_IDS: Set[str] = {"file_enrichment", "ioc", "sha256"}
@@ -933,6 +939,10 @@ class ProcessingPipeline:
             ("parse_bam_dam", REGRIPPER_IDS),
             ("parse_registry_mru", REGRIPPER_IDS),
             ("parse_network_profiles", REGRIPPER_IDS),
+            ("parse_rdp_mru", REGRIPPER_IDS),
+            ("parse_office_mru", REGRIPPER_IDS),
+            ("parse_capability_access", REGRIPPER_IDS),
+            ("parse_mountpoints2", REGRIPPER_IDS),
             ("parse_srum_natively", {"network_srum_app", "network_srum_net", "network_srum_conn", "os_srum_app", "os_srum_net", "os_srum_conn", "srum", "srumecmd"}),
         ]
 

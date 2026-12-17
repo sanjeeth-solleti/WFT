@@ -5220,6 +5220,176 @@ class TimelineNormalizer:
             self._emit_ent(t, "USER_ACCOUNT", f'TRIM(CAST("{u_c}" AS VARCHAR))', "OPERATING SYSTEM", "Windows Error Reporting (WER)", rid, "'WER user'", ts_clean)
         return self._finish_counts(t)
 
+    def _normalize_parsed_defender_mplog(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_defender_mplog"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "timestamp_raw")
+        ev_c = self._pick_col(cols, "event_type")
+        thr_c = self._pick_col(cols, "threat_name")
+        fp_c = self._pick_col(cols, "file_path")
+        msg_c = self._pick_col(cols, "message")
+        src_c = self._pick_col(cols, "source_file")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        prim_e = f'COALESCE(NULLIF(CAST("{thr_c}" AS VARCHAR), \'\'), NULLIF(CAST("{ev_c}" AS VARCHAR), \'\'), \'Defender Event\')' if (thr_c and ev_c) else "'Defender Event'"
+        sec_e = f'COALESCE(CAST("{fp_c}" AS VARCHAR), \'\')' if fp_c else "''"
+        sum_e = f'COALESCE(CAST("{msg_c}" AS VARCHAR), {prim_e})' if msg_c else prim_e
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'MPLog'"
+        self._emit_tl(t, ts_e, "Defender Event", "...B", "OPERATING SYSTEM", "Defender MPLog Events", prim_e, sec_e, sum_e, rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_firewall_log(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_firewall_log"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "timestamp_raw")
+        act_c = self._pick_col(cols, "action")
+        proto_c = self._pick_col(cols, "protocol")
+        sip_c = self._pick_col(cols, "src_ip")
+        dip_c = self._pick_col(cols, "dst_ip")
+        dport_c = self._pick_col(cols, "dst_port")
+        src_c = self._pick_col(cols, "source_file")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        prim_e = f'COALESCE(CAST("{dip_c}" AS VARCHAR), \'Firewall\')' if dip_c else "'Firewall'"
+        sec_e = f'COALESCE(CAST("{sip_c}" AS VARCHAR), \'\')' if sip_c else "''"
+        act_e = f'COALESCE(CAST("{act_c}" AS VARCHAR), \'\')' if act_c else "''"
+        proto_e = f'COALESCE(CAST("{proto_c}" AS VARCHAR), \'\')' if proto_c else "''"
+        dp_e = f'COALESCE(CAST("{dport_c}" AS VARCHAR), \'\')' if dport_c else "''"
+        sum_e = f"'Firewall ' || {act_e} || ' ' || {proto_e} || ' ' || {sec_e} || ' -> ' || {prim_e} || ':' || {dp_e}"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'pfirewall.log'"
+        self._emit_tl(t, ts_e, "Firewall Connection", "...B", "OPERATING SYSTEM", "Windows Firewall Log", prim_e, sec_e, sum_e, rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_pca_launches(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_pca_launches"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "timestamp_raw")
+        exe_c = self._pick_col(cols, "executable_path")
+        rt_c = self._pick_col(cols, "record_type")
+        src_c = self._pick_col(cols, "source_file")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        exe_e = f'COALESCE(CAST("{exe_c}" AS VARCHAR), \'PCA Launch\')' if exe_c else "'PCA Launch'"
+        rt_e = f'COALESCE(CAST("{rt_c}" AS VARCHAR), \'PCA\')' if rt_c else "'PCA'"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'PcaAppLaunchDic.txt'"
+        self._emit_tl(t, ts_e, "Program Execution (PCA)", ".A..", "OPERATING SYSTEM", "Program Compatibility Assistant (PCA)", exe_e, rt_e, f"'PCA Launch: ' || {exe_e}", rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_sticky_notes(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_sticky_notes"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        u_c = self._pick_col(cols, "user_name", "user")
+        txt_c = self._pick_col(cols, "note_text")
+        cr_c = self._pick_col(cols, "created_utc")
+        up_c = self._pick_col(cols, "updated_utc")
+        src_c = self._pick_col(cols, "source_file")
+        ts_cols = [c for c in (up_c, cr_c) if c]
+        if not ts_cols:
+            return (0, 0)
+        ts_e = "COALESCE(" + ", ".join([f'"{c}"' for c in ts_cols]) + ")"
+        u_e = f'COALESCE(CAST("{u_c}" AS VARCHAR), \'Default\')' if u_c else "'Default'"
+        txt_e = f'LEFT(COALESCE(CAST("{txt_c}" AS VARCHAR), \'\'), 200)' if txt_c else "''"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'plum.sqlite'"
+        self._emit_tl(t, ts_e, "Sticky Note Modified", "M...", "OPERATING SYSTEM", "Sticky Notes", u_e, "''", f"'Sticky Note (' || {u_e} || '): ' || {txt_e}", rid, src_e, f"{ts_e} IS NOT NULL")
+        return self._finish_counts(t)
+
+    def _normalize_parsed_rdp_mru(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_rdp_mru"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "last_write")
+        h_c = self._pick_col(cols, "host")
+        u_c = self._pick_col(cols, "user")
+        uh_c = self._pick_col(cols, "username_hint")
+        src_c = self._pick_col(cols, "source_hive")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        h_e = f'COALESCE(CAST("{h_c}" AS VARCHAR), \'RDP Host\')' if h_c else "'RDP Host'"
+        u_e = f'COALESCE(CAST("{uh_c}" AS VARCHAR), CAST("{u_c}" AS VARCHAR), \'\')' if (uh_c and u_c) else "''"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'NTUSER.DAT'"
+        self._emit_tl(t, ts_e, "RDP Connection MRU", ".A..", "OPERATING SYSTEM", "RDP Connection MRU", h_e, u_e, f"'RDP MRU host: ' || {h_e}", rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_office_mru(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_office_mru"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "last_opened")
+        p_c = self._pick_col(cols, "path")
+        app_c = self._pick_col(cols, "app")
+        src_c = self._pick_col(cols, "source_hive")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        p_e = f'COALESCE(CAST("{p_c}" AS VARCHAR), \'Office Document\')' if p_c else "'Office Document'"
+        app_e = f'COALESCE(CAST("{app_c}" AS VARCHAR), \'Office\')' if app_c else "'Office'"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'NTUSER.DAT'"
+        self._emit_tl(t, ts_e, "Office MRU Opened", ".A..", "OPERATING SYSTEM", "Microsoft Office MRU", p_e, app_e, f"'Office ' || {app_e} || ' MRU: ' || {p_e}", rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_capability_access(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_capability_access"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        st_c = self._pick_col(cols, "last_used_start")
+        sp_c = self._pick_col(cols, "last_used_stop")
+        cap_c = self._pick_col(cols, "capability")
+        app_c = self._pick_col(cols, "app")
+        src_c = self._pick_col(cols, "source_hive")
+        ts_cols = [c for c in (st_c, sp_c) if c]
+        if not ts_cols:
+            return (0, 0)
+        ts_e = "COALESCE(" + ", ".join([f'"{c}"' for c in ts_cols]) + ")"
+        cap_e = f'COALESCE(CAST("{cap_c}" AS VARCHAR), \'capability\')' if cap_c else "'capability'"
+        app_e = f'COALESCE(CAST("{app_c}" AS VARCHAR), \'app\')' if app_c else "'app'"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'SOFTWARE'"
+        self._emit_tl(t, ts_e, "Capability Access Used", ".A..", "OPERATING SYSTEM", "Capability Access Manager", app_e, cap_e, f"'Capability (' || {cap_e} || ') used by ' || {app_e}", rid, src_e, f"{ts_e} IS NOT NULL")
+        return self._finish_counts(t)
+
+    def _normalize_parsed_mountpoints2(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_mountpoints2"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "last_write")
+        mk_c = self._pick_col(cols, "mount_key")
+        u_c = self._pick_col(cols, "user")
+        src_c = self._pick_col(cols, "source_hive")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        mk_e = f'COALESCE(CAST("{mk_c}" AS VARCHAR), \'MountPoint\')' if mk_c else "'MountPoint'"
+        u_e = f'COALESCE(CAST("{u_c}" AS VARCHAR), \'\')' if u_c else "''"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'NTUSER.DAT'"
+        self._emit_tl(t, ts_e, "MountPoints2 Accessed", ".A..", "OPERATING SYSTEM", "Explorer MountPoints2", mk_e, u_e, f"'MountPoints2: ' || {mk_e}", rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
+    def _normalize_parsed_notepad_tabstate(self, cols: Dict[str, str]) -> Tuple[int, int]:
+        t = "parsed_notepad_tabstate"
+        self._clear_table_normalizations(t)
+        rid = f'COALESCE("{cols["_row_id"]}", rowid, 0)' if "_row_id" in cols else "COALESCE(rowid, 0)"
+        ts_c = self._pick_col(cols, "file_mtime_utc")
+        fn_c = self._pick_col(cols, "file_name")
+        u_c = self._pick_col(cols, "user")
+        txt_c = self._pick_col(cols, "text_content")
+        src_c = self._pick_col(cols, "source_file")
+        if not ts_c:
+            return (0, 0)
+        ts_e = f'"{ts_c}"'
+        fn_e = f'COALESCE(CAST("{fn_c}" AS VARCHAR), \'TabState\')' if fn_c else "'TabState'"
+        u_e = f'COALESCE(CAST("{u_c}" AS VARCHAR), \'\')' if u_c else "''"
+        txt_e = f'LEFT(COALESCE(CAST("{txt_c}" AS VARCHAR), \'\'), 160)' if txt_c else "''"
+        src_e = self._clean_path_sql(f'"{src_c}"') if src_c else "'TabState'"
+        self._emit_tl(t, ts_e, "Notepad TabState Modified", "M...", "OPERATING SYSTEM", "Windows 11 Notepad TabState", fn_e, u_e, f"'Notepad TabState (' || {fn_e} || '): ' || {txt_e}", rid, src_e, f'"{ts_c}" IS NOT NULL')
+        return self._finish_counts(t)
+
     # -------------------------------------------------------------------------
     # Public Execution & Normalization Orchestrator
     # -------------------------------------------------------------------------
@@ -5303,6 +5473,15 @@ class TimelineNormalizer:
                 "parsed_registry_mru": self._normalize_parsed_registry_mru,
                 "parsed_network_profiles": self._normalize_parsed_network_profiles,
                 "parsed_wer_reports": self._normalize_parsed_wer_reports,
+                "parsed_defender_mplog": self._normalize_parsed_defender_mplog,
+                "parsed_firewall_log": self._normalize_parsed_firewall_log,
+                "parsed_pca_launches": self._normalize_parsed_pca_launches,
+                "parsed_sticky_notes": self._normalize_parsed_sticky_notes,
+                "parsed_rdp_mru": self._normalize_parsed_rdp_mru,
+                "parsed_office_mru": self._normalize_parsed_office_mru,
+                "parsed_capability_access": self._normalize_parsed_capability_access,
+                "parsed_mountpoints2": self._normalize_parsed_mountpoints2,
+                "parsed_notepad_tabstate": self._normalize_parsed_notepad_tabstate,
             }
 
             handler = handlers.get(table_name)

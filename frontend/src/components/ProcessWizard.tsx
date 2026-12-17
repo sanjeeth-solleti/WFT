@@ -105,6 +105,10 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
       { id: 'os_pca', name: 'Program Compatibility Assistant', tool: 'WindowsArtifactsParser', desc: 'PCA app launch records (Win11)' },
       { id: 'os_sticky_notes', name: 'Sticky Notes', tool: 'WindowsArtifactsParser', desc: 'plum.sqlite notes' },
       { id: 'os_firewall_log', name: 'Windows Firewall Log', tool: 'WindowsArtifactsParser', desc: 'pfirewall.log connections' },
+      { id: 'os_wmi_persistence', name: 'WMI Persistence (OBJECTS.DATA)', tool: 'WindowsArtifactsParser', desc: 'EventFilter, CommandLine/ActiveScript consumers and bindings' },
+      { id: 'os_notepad_tabstate', name: 'Notepad TabState (Win11)', tool: 'WindowsArtifactsParser', desc: 'Unsaved and recent Windows 11 Notepad tab buffers' },
+      { id: 'os_bits_jobs', name: 'BITS Transfer Jobs', tool: 'WindowsArtifactsParser', desc: 'Background Intelligent Transfer Service URLs & local paths (qmgr)' },
+      { id: 'os_rdp_cache', name: 'RDP Bitmap Cache', tool: 'WindowsArtifactsParser', desc: 'Terminal Server Client bitmap cache inventory (.bin/.bmc)' },
     ],
   },
   {
@@ -161,6 +165,10 @@ const ARTIFACT_CATEGORIES_CATALOG: CategoryCatalog[] = [
     items: [
       { id: 'registry_recmd', name: 'Registry Hives (RECmd)', tool: 'RECmd.exe', desc: 'Kroll Batch RECmd registry hive analysis across SYSTEM, SOFTWARE, NTUSER' },
       { id: 'view_autoruns', name: 'AutoRuns & Persistence', tool: 'RECmd.exe', desc: 'Run keys, Services, Winlogon, Image File Execution Options' },
+      { id: 'os_rdp_mru', name: 'RDP Connection MRU', tool: 'NativeRegistryParser', desc: 'Terminal Server Client Default MRU hosts and Servers UsernameHints' },
+      { id: 'os_office_mru', name: 'Microsoft Office MRU', tool: 'NativeRegistryParser', desc: 'Word/Excel/PowerPoint File & Place MRU and Trusted Documents' },
+      { id: 'os_capability_access', name: 'Capability Access Manager', tool: 'NativeRegistryParser', desc: 'Camera, microphone, and location access timestamps per app' },
+      { id: 'os_mountpoints2', name: 'Explorer MountPoints2', tool: 'NativeRegistryParser', desc: 'Per-user mounted volumes and UNC network shares' },
       { id: 'sqlecmd', name: 'SQLECmd SQLite Hunting', tool: 'SQLECmd.exe', desc: 'Map-driven SQLite forensic hunting across Windows & application databases' },
     ],
   },
