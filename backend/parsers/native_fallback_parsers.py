@@ -2970,10 +2970,17 @@ class NativeFallbackParser(BaseParser):
                 if not p.is_file():
                     continue
                 p_posix = p.as_posix().lower()
-                if "/start menu/programs/startup/" in p_posix and p.name.lower() != "desktop.ini":
+                try:
+                    _rel_parts = p.relative_to(self.staging_dir).as_posix().lower().split("/")
+                except Exception:
+                    _rel_parts = []
+                _staged_startup = len(_rel_parts) >= 2 and _rel_parts[0] == "startup"
+                if ("/start menu/programs/startup/" in p_posix or _staged_startup) and p.name.lower() != "desktop.ini":
                     _cr, mod_dt, _acc = self._get_source_timestamps(p)
                     disp = self.resolve_evidence_path(p)
                     u_name = self._derive_user_from_path_str(disp)
+                    if u_name == "Unknown" and _staged_startup and len(_rel_parts) >= 3:
+                        u_name = _rel_parts[1]
                     _emit(
                         p.name,
                         disp,
