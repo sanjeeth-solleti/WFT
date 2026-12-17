@@ -279,3 +279,44 @@ Distributed under the Apache 2.0 License. See `LICENSE` for more information.
 
 Developed by **Solleti Vasava Sanjeeth** ([@sanjeeth-solleti](https://github.com/sanjeeth-solleti))  
 Enterprise DFIR Specialist & Security Engineer
+
+---
+
+## Performance & Detection Update (2026.12)
+
+### Fast Post-Parse Data Loading & Large-Image Pipeline
+- **Query Cache & Materialized Views (`mat__*`)**: Backend DuckDB query caching, cursor-per-thread read paths, skipped redundant `init_case_db` schema runs when the schema version matches, DuckDB `memory_limit` + `temp_directory` spill, two-tier `evtx_profiles`, idle DB connection release, and frontend API GET caching cut post-parse UI load times to ~12–22 ms warm (and cold `evtx_profiles` from 71.8 s to 7.7 s).
+- **Large-Image Pipeline Speedups**: Added hash caching, early-start and scanner-pruned `bulk_extractor`, chunked extraction and VSS streaming, non-OS staging caps, EZTools per-tool timeouts, OCR image caps, enrichment worker budgets, incremental keyword scanning, finalize stage telemetry (`Pipeline:Finalize:*`), and chunked MFT normalization (`WFT_MFT_NORM_CHUNK`) with a USN schema guard (normalizer 126 s with failures -> 93 s all `SUCCESS`).
+
+### Malware & Obfuscation Detection Improvements
+- **Recursive Deobfuscator (`backend/orchestrator/deobfuscator.py`)**: Multi-layer decoder supporting UTF-16LE, PowerShell caret/backtick/concat/`-f` normalization, batch substring decoding, VBE decoding, char-code arrays, hex/`\x`/`%u`/`%HH`, Base64 + gzip/zlib/deflate, string reversal, and `-bxor`/single-byte XOR crib recovery, plus obfuscation scoring.
+- **New YARA Rule Packs**: Added `rules/obfuscation_generic.yar` (encoded PS, compressed base64 stagers, charjoin/format/bxor, JS/VBS eval loaders, batch DOSfuscation, VBE, download cradles), `rules/pe_packers_anomalies.yar` (packer sections, .NET obfuscators, high-entropy sparse imports, RWX high-entropy sections), and `Loader_Process_Hollowing_Runtime_Low` in `rules/advanced_threats_evasion_exfil.yar`.
+- **Malware UI & Script Heuristics**: Fixed PowerShell `-EncodedCommand` flag/token parsing and relaxed the `.js`/`.jse` size gate (>512 KB without WSH tokens); the Malware Workbench now displays compiled YARA rule counts, surfaces YARA rule compilation errors in an amber banner, and makes the global date range filter opt-in.
+
+### Tuning for 500 GB+ Disk Images
+
+| Variable | Recommended (500 GB+) | Purpose |
+|---|---|---|
+| `WFT_BE_PROFILE` | `fast` | Prunes slow `bulk_extractor` scanners while keeping high-value forensic extractors |
+| `WFT_BE_DISABLE_SCANNERS` | `wordlist,exif` | Comma-separated list of extra `bulk_extractor` scanners to skip |
+| `WFT_STAGE_FULL_NONOS` | `0` | Prevents full staging of non-OS bulk data partitions |
+| `WFT_DUCKDB_MEMORY_LIMIT` | `8GB`–`16GB` | Bounds DuckDB RAM and enables disk spilling via `temp_directory` |
+| `WFT_YARA_MAX_FILE_MB` | `128`–`512` | Caps full-buffer YARA reads per file |
+
+### Key `WFT_*` Environment Variables
+- `WFT_IDLE_DB_RELEASE_SEC`: Idle timeout before releasing case DuckDB connections.
+- `WFT_DUCKDB_READONLY_UI`: Open case DB read-only for UI inspection when idle.
+- `WFT_DUCKDB_MEMORY_LIMIT`: DuckDB memory cap with temp-dir spill support.
+- `WFT_WARM_DASHBOARD`: Warm dashboard materialized views after case load.
+- `WFT_MFT_NORM_CHUNK`: Row batch size for chunked MFT normalization.
+- `WFT_BE_EARLY_START`: Launch `bulk_extractor` concurrently with early extraction.
+- `WFT_BE_PROFILE`: `bulk_extractor` scanner profile (`fast`, `balanced`, `full`).
+- `WFT_BE_DISABLE_SCANNERS`: Comma-separated `bulk_extractor` scanners to disable.
+- `WFT_STAGE_FULL_NONOS`: Controls full staging of non-OS files from large images.
+- `WFT_TOOL_TIMEOUT_SECONDS`: Per-tool timeout for external CLI parsers (EZTools, etc.).
+- `WFT_OCR_MAX_IMAGES`: Caps total images sent through OCR enrichment.
+- `WFT_YARA_MAX_FILE_MB`: Max file size (MB) read in full for YARA scanning.
+- `WFT_ENRICH_MAX_FILE_MB`: Max file size (MB) collected for enrichment.
+- `WFT_YARA_DEOBFUSCATE`: Toggle multi-layer deobfuscation during scanning.
+- `WFT_YARA_ARCHIVE_SCAN`: Toggle container/archive inspection (ZIP/GZIP/OLE).
+- `WFT_YARA_FILE_TIMEOUT_SECONDS`: Per-file YARA scan timeout in seconds.

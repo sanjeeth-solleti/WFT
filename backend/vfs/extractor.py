@@ -34,6 +34,11 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 
 try:
+    from backend.utils import hash_cache as _hash_cache
+except Exception:
+    _hash_cache = None
+
+try:
     import py7zr
 except ImportError:
     py7zr = None
@@ -1983,6 +1988,40 @@ class EvidenceExtractor:
             self._log(f"Unexpected error copying {src} -> {dst}: {ex}", level="ERROR")
             return False
 
+    def _link_or_copy_alias(
+        self,
+        src: Path,
+        dst: Path,
+        overwrite: bool = True,
+        meta: Optional[ForensicMeta] = None,
+        root_guard: Optional[Path] = None,
+    ) -> bool:
+        """
+        Create a zero-copy NTFS hardlink alias for large artifacts (e.g. $MFT, $J),
+        falling back safely to _copy_file_safe if cross-volume or unsupported.
+        """
+        try:
+            if not src.exists():
+                return False
+            dst_p = self._resolve_contained_dst(root_guard, dst) if root_guard is not None else Path(dst)
+            if dst_p.resolve() == src.resolve():
+                return True
+            if dst_p.exists():
+                if not overwrite:
+                    return True
+                self._clear_file_attributes(dst_p)
+                try:
+                    dst_p.unlink()
+                except OSError:
+                    pass
+            dst_p.parent.mkdir(parents=True, exist_ok=True)
+            os.link(str(src), str(dst_p))
+            return True
+        except OSError:
+            return self._copy_file_safe(src, dst, overwrite=overwrite, meta=meta, root_guard=root_guard)
+        except Exception:
+            return self._copy_file_safe(src, dst, overwrite=overwrite, meta=meta, root_guard=root_guard)
+
     # =========================================================================
     # DuckDB Frozen Interface Contract 2 Persistence (F7, F8, F27, F28)
     # =========================================================================
@@ -3692,9 +3731,14 @@ class EvidenceExtractor:
                 return None, []
 
         if not has_windows_os:
-            # Non-OS / Removable / Data volume: stage 100% of regular files (allocated + non-empty deleted/orphan/VAT)
+            # Non-OS / Removable / Data volume: stage regular files up to 64 MB
+            # (or 2 GB for archives / PST / OST / MBOX) unless WFT_STAGE_FULL_NONOS=1
             if is_deleted and size_bytes <= 0:
                 return None, []
+            if os.environ.get("WFT_STAGE_FULL_NONOS", "0").strip() != "1":
+                non_os_cap = (2 * 1024 * 1024 * 1024) if is_archive_or_mail else (64 * 1024 * 1024)
+                if size_bytes > non_os_cap:
+                    return None, []
             return "enrichment", [f"Enrichment/{part_label}/{rel_full}"]
 
         # OS volume: stage user trees, web roots, Windows/Temp, PerfLogs, non-noisy ProgramData, and custom root folders
@@ -4319,6 +4363,13 @@ class EvidenceExtractor:
 
     @staticmethod
     def _compute_file_sha256(path_obj: Path) -> Optional[str]:
+        if _hash_cache is not None:
+            try:
+                digest = _hash_cache.sha256_file(path_obj)
+                if digest is not None:
+                    return digest
+            except Exception:
+                pass
         try:
             h = hashlib.sha256()
             with open(path_obj, "rb") as f:
@@ -4327,7 +4378,13 @@ class EvidenceExtractor:
                     if not chunk:
                         break
                     h.update(chunk)
-            return h.hexdigest()
+            hex_d = h.hexdigest()
+            if _hash_cache is not None:
+                try:
+                    _hash_cache.put(path_obj, hex_d)
+                except Exception:
+                    pass
+            return hex_d
         except Exception:
             return None
 
@@ -4453,6 +4510,8 @@ class EvidenceExtractor:
                 elif v_meta.size_bytes != act_meta.size_bytes:
                     v_meta.is_deleted = False
                 else:
+                    if v_meta.size_bytes == 0:
+                        return
                     if (
                         fname_low not in NORM_VSS_ALWAYS_HASH_NAMES
                         and v_mtime_us is not None
@@ -4499,6 +4558,11 @@ class EvidenceExtractor:
                 vss_rel_dst = assigned_vss_rels[0]
                 dst_p = self._resolve_contained_dst(staging_path, vss_rel_dst)
                 if self._copy_file_safe(fp, dst_p, overwrite=True, meta=v_meta, root_guard=staging_path):
+                    if v_sha and _hash_cache is not None:
+                        try:
+                            _hash_cache.put(dst_p, v_sha)
+                        except Exception:
+                            pass
                     vss_vfs_path = f"/VSS_{vss_idx}{norm_vfs}"
                     row = self._build_vfs_row(-vss_idx, vss_vfs_path, vss_rel_dst, v_meta)
                     with state_lock:
@@ -5187,6 +5251,8 @@ class EvidenceExtractor:
                     elif v_meta.size_bytes != act_meta.size_bytes:
                         v_meta.is_deleted = False
                     else:
+                        if v_meta.size_bytes == 0:
+                            return
                         if (
                             fname_low not in NORM_VSS_ALWAYS_HASH_NAMES
                             and v_mtime_us is not None
@@ -5199,15 +5265,54 @@ class EvidenceExtractor:
                     if v_meta.size_bytes > 256 * 1024 * 1024:
                         return
 
-                    # Read bytes safely under source_read_lock
+                    # Read bytes in 4 MB chunks acquiring source_read_lock per chunk so other workers aren't blocked
+                    vss_chunk_size = 4 * 1024 * 1024
+                    use_tmp_file = v_meta.size_bytes > 16 * 1024 * 1024
+                    tmp_path: Optional[Path] = None
+                    data_chunks: List[bytes] = []
+                    h_vss = hashlib.sha256()
                     try:
                         with source_read_lock:
-                            with entry_obj.open() as in_f:
-                                data = in_f.read(v_meta.size_bytes) if v_meta.size_bytes > 0 else b""
+                            in_f = entry_obj.open()
+                        try:
+                            rem = v_meta.size_bytes
+                            if use_tmp_file:
+                                tmp_dir = staging_p / ".vss_tmp"
+                                tmp_dir.mkdir(parents=True, exist_ok=True)
+                                tmp_path = tmp_dir / f"vss_{vss_idx}_{uuid.uuid4().hex}.tmp"
+                                with open(tmp_path, "wb") as tf:
+                                    while rem > 0:
+                                        with source_read_lock:
+                                            buf = in_f.read(min(vss_chunk_size, rem))
+                                        if not buf:
+                                            break
+                                        h_vss.update(buf)
+                                        tf.write(buf)
+                                        rem -= len(buf)
+                            else:
+                                while rem > 0:
+                                    with source_read_lock:
+                                        buf = in_f.read(min(vss_chunk_size, rem))
+                                    if not buf:
+                                        break
+                                    h_vss.update(buf)
+                                    data_chunks.append(buf)
+                                    rem -= len(buf)
+                        finally:
+                            try:
+                                with source_read_lock:
+                                    in_f.close()
+                            except Exception:
+                                pass
                     except Exception:
+                        if tmp_path is not None:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
                         return
 
-                    v_sha = hashlib.sha256(data).hexdigest()
+                    v_sha = h_vss.hexdigest()
                     if need_hash_check and act_meta is not None:
                         if act_meta.sha256 is None and act_meta.staged_path and act_meta.staged_path.exists():
                             act_meta.sha256 = self._compute_file_sha256(act_meta.staged_path)
@@ -5222,11 +5327,21 @@ class EvidenceExtractor:
                             else:
                                 apply_forensic_utime(act_meta.staged_path, None)
                         if act_meta.sha256 and v_sha == act_meta.sha256:
+                            if tmp_path is not None:
+                                try:
+                                    tmp_path.unlink(missing_ok=True)
+                                except Exception:
+                                    pass
                             return
 
                     with state_lock:
                         cross_key = (part_index, norm_vfs.lower(), v_sha)
                         if cross_key in seen_vss_hashes:
+                            if tmp_path is not None:
+                                try:
+                                    tmp_path.unlink(missing_ok=True)
+                                except Exception:
+                                    pass
                             return
                         seen_vss_hashes.add(cross_key)
 
@@ -5240,6 +5355,11 @@ class EvidenceExtractor:
                         hint_id=v_meta.mft_entry,
                     )
                     if not assigned_vss_rels:
+                        if tmp_path is not None:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
                         return
                     vss_rel_dst = assigned_vss_rels[0]
                     try:
@@ -5247,11 +5367,26 @@ class EvidenceExtractor:
                         if dst_p.exists():
                             self._clear_file_attributes(dst_p)
                         dst_p.parent.mkdir(parents=True, exist_ok=True)
-                        with open(dst_p, "wb") as out_f:
-                            out_f.write(data)
+                        if tmp_path is not None:
+                            os.replace(str(tmp_path), str(dst_p))
+                            tmp_path = None
+                        else:
+                            with open(dst_p, "wb") as out_f:
+                                for chunk_b in data_chunks:
+                                    out_f.write(chunk_b)
                         self._clear_file_attributes(dst_p)
                         apply_forensic_utime(dst_p, v_meta)
+                        if _hash_cache is not None:
+                            try:
+                                _hash_cache.put(dst_p, v_sha)
+                            except Exception:
+                                pass
                     except Exception as vss_w_err:
+                        if tmp_path is not None:
+                            try:
+                                tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
                         self._log(f"VSS write notice on {norm_vfs} -> {vss_rel_dst}: {vss_w_err}", level="WARNING")
                         return
 
@@ -5787,7 +5922,7 @@ class EvidenceExtractor:
                                 if has_win_os or not primary_mft_written:
                                     for alias_rel in ("FileSystem/$MFT", "$MFT"):
                                         alias_dst = self._resolve_contained_dst(staging_p, alias_rel)
-                                        self._copy_file_safe(part_mft_dst, alias_dst, overwrite=True, meta=mft_meta, root_guard=staging_p)
+                                        self._link_or_copy_alias(part_mft_dst, alias_dst, overwrite=True, meta=mft_meta, root_guard=staging_p)
                                     apply_forensic_utime(part_mft_dst, mft_meta)
                                     primary_mft_written = True
                     except Exception as mft_err:
@@ -5826,7 +5961,7 @@ class EvidenceExtractor:
                                     staged_files.append(j_part_rel)
                                     if has_win_os or not (fs_stage_dir / "$J").exists():
                                         for alias_j in ("FileSystem/$J", "$J"):
-                                            self._copy_file_safe(
+                                            self._link_or_copy_alias(
                                                 part_j_dst,
                                                 self._resolve_contained_dst(staging_p, alias_j),
                                                 overwrite=True,
@@ -5972,11 +6107,17 @@ class EvidenceExtractor:
                                 written_paths = [
                                     self._resolve_contained_dst(staging_p, r) for r in assigned_rels
                                 ]
-                            elif r_meta.size_bytes <= 32 * 1024 * 1024:
+                            elif r_meta.size_bytes <= 4 * 1024 * 1024:
                                 with source_read_lock:
                                     seg_obj = ntfs_fs.ntfs.mft.get(s_num)
                                     stream_f = seg_obj.open()
-                                    raw_b = stream_f.read(r_meta.size_bytes) if r_meta.size_bytes > 0 else b""
+                                    try:
+                                        raw_b = stream_f.read(r_meta.size_bytes) if r_meta.size_bytes > 0 else b""
+                                    finally:
+                                        try:
+                                            stream_f.close()
+                                        except Exception:
+                                            pass
                                 written_paths = _write_bytes_and_utime(raw_b, assigned_rels, rels_to_write, r_meta)
                             else:
                                 first_write_rel = rels_to_write[0]
@@ -5988,14 +6129,21 @@ class EvidenceExtractor:
                                 with source_read_lock:
                                     seg_obj = ntfs_fs.ntfs.mft.get(s_num)
                                     stream_f = seg_obj.open()
-                                with open(primary_dst, "wb") as out_f:
-                                    while rem > 0:
+                                try:
+                                    with open(primary_dst, "wb") as out_f:
+                                        while rem > 0:
+                                            with source_read_lock:
+                                                chunk = stream_f.read(min(4 * 1024 * 1024, rem))
+                                            if not chunk:
+                                                break
+                                            out_f.write(chunk)
+                                            rem -= len(chunk)
+                                finally:
+                                    try:
                                         with source_read_lock:
-                                            chunk = stream_f.read(min(4 * 1024 * 1024, rem))
-                                        if not chunk:
-                                            break
-                                        out_f.write(chunk)
-                                        rem -= len(chunk)
+                                            stream_f.close()
+                                    except Exception:
+                                        pass
                                 self._clear_file_attributes(primary_dst)
                                 apply_forensic_utime(primary_dst, r_meta)
                                 for extra_rel in rels_to_write[1:]:
@@ -6562,7 +6710,7 @@ class EvidenceExtractor:
                                 written_paths = [
                                     self._resolve_contained_dst(staging_p, r) for r in assigned_rels
                                 ]
-                            elif sz <= 32 * 1024 * 1024:
+                            elif sz <= 4 * 1024 * 1024:
                                 preformat_bytes = _try_read_preformat_fat_orphan(f_obj, t_meta)
                                 if preformat_bytes is not None:
                                     payload_bytes = preformat_bytes
@@ -6570,7 +6718,7 @@ class EvidenceExtractor:
                                     chunks: List[bytes] = []
                                     off_r = 0
                                     while off_r < sz:
-                                        take = min(1024 * 1024, sz - off_r)
+                                        take = min(4 * 1024 * 1024, sz - off_r)
                                         with source_read_lock:
                                             buf = f_obj.read_random(off_r, take)
                                         if not buf:
@@ -6585,31 +6733,44 @@ class EvidenceExtractor:
                                     t_meta,
                                 )
                             else:
-                                first_write_rel = rels_to_write[0]
-                                primary_dst = self._resolve_contained_dst(staging_p, first_write_rel)
-                                if primary_dst.exists():
+                                preformat_bytes = (
+                                    _try_read_preformat_fat_orphan(f_obj, t_meta)
+                                    if sz <= 32 * 1024 * 1024
+                                    else None
+                                )
+                                if preformat_bytes is not None:
+                                    written_paths = _write_bytes_and_utime(
+                                        preformat_bytes,
+                                        assigned_rels,
+                                        rels_to_write,
+                                        t_meta,
+                                    )
+                                else:
+                                    first_write_rel = rels_to_write[0]
+                                    primary_dst = self._resolve_contained_dst(staging_p, first_write_rel)
+                                    if primary_dst.exists():
+                                        self._clear_file_attributes(primary_dst)
+                                    primary_dst.parent.mkdir(parents=True, exist_ok=True)
+                                    off_r = 0
+                                    with open(primary_dst, "wb") as out_f:
+                                        while off_r < sz:
+                                            take = min(4 * 1024 * 1024, sz - off_r)
+                                            with source_read_lock:
+                                                buf = f_obj.read_random(off_r, take)
+                                            if not buf:
+                                                break
+                                            out_f.write(buf)
+                                            off_r += len(buf)
                                     self._clear_file_attributes(primary_dst)
-                                primary_dst.parent.mkdir(parents=True, exist_ok=True)
-                                off_r = 0
-                                with open(primary_dst, "wb") as out_f:
-                                    while off_r < sz:
-                                        take = min(4 * 1024 * 1024, sz - off_r)
-                                        with source_read_lock:
-                                            buf = f_obj.read_random(off_r, take)
-                                        if not buf:
-                                            break
-                                        out_f.write(buf)
-                                        off_r += len(buf)
-                                self._clear_file_attributes(primary_dst)
-                                apply_forensic_utime(primary_dst, t_meta)
-                                for extra_rel in rels_to_write[1:]:
-                                    extra_dst = self._resolve_contained_dst(staging_p, extra_rel)
-                                    self._copy_file_safe(primary_dst, extra_dst, overwrite=True, meta=t_meta, root_guard=staging_p)
-                                if len(rels_to_write) > 1:
                                     apply_forensic_utime(primary_dst, t_meta)
-                                written_paths = [
-                                    self._resolve_contained_dst(staging_p, r) for r in assigned_rels
-                                ]
+                                    for extra_rel in rels_to_write[1:]:
+                                        extra_dst = self._resolve_contained_dst(staging_p, extra_rel)
+                                        self._copy_file_safe(primary_dst, extra_dst, overwrite=True, meta=t_meta, root_guard=staging_p)
+                                    if len(rels_to_write) > 1:
+                                        apply_forensic_utime(primary_dst, t_meta)
+                                    written_paths = [
+                                        self._resolve_contained_dst(staging_p, r) for r in assigned_rels
+                                    ]
                         except Exception as tsk_w_err:
                             self._log(
                                 f"pytsk3 stage notice on part {part_idx} {t_meta.vfs_path} -> {assigned_rels}: {tsk_w_err}",

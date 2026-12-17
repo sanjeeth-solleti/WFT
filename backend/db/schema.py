@@ -7,6 +7,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
+WFT_SCHEMA_VERSION = "2026.12.1"
+
 CANONICAL_CATEGORIES: List[str] = [
     "REFINED RESULTS",
     "WEB RELATED",
@@ -2324,7 +2326,7 @@ MASTER_ARTIFACT_CATALOG: List[Dict[str, Any]] = [
         "table_name": "view_all_malware_detections",
         "source_tool": "MalwareScanner",
         "ddl": """CREATE OR REPLACE VIEW view_all_malware_detections AS
-            SELECT row_number() OVER () AS _row_id, sub.*
+            SELECT row_number() OVER (ORDER BY sub.table_name, sub.file_path, sub.threat_name, sub.scanned_at, sub.source_row_id) AS _row_id, sub.*
             FROM (
                 SELECT
                     file_name,
@@ -3117,13 +3119,21 @@ def sync_artifact_registry_counts(conn: duckdb.DuckDBPyConnection, case_id: Opti
             for tname in sorted(tables_in_db)
             if tname not in internal_tables
             and tname not in registered_tables
+            and not tname.startswith("mat__")
             and (tname.startswith("raw_") or tname.startswith("parsed_"))
         ]
 
-        tables_to_count = [
+        raw_tables_to_count = [
             t for t in list(dict.fromkeys(list(reg_map.values()) + uncataloged_candidates)) if t in tables_in_db
         ]
-        live_counts = _batch_count_tables(cursor, tables_to_count, chunk_size=25)
+        # Prefer materialized `mat__<view>` snapshots when available so sync never re-runs heavy window/regex views
+        count_source_map: Dict[str, str] = {
+            t: (f"mat__{t}" if f"mat__{t}" in tables_in_db else t)
+            for t in raw_tables_to_count
+        }
+        physical_to_count = list(dict.fromkeys(count_source_map.values()))
+        physical_counts = _batch_count_tables(cursor, physical_to_count, chunk_size=25)
+        live_counts = {t: physical_counts.get(src_t, 0) for t, src_t in count_source_map.items()}
 
         # 4, 5, 6, 7. Apply all artifact_registry upserts, category standardizations, and count updates in ONE transaction
         tx_open = False
@@ -3550,6 +3560,121 @@ def init_schema(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) 
                 should_sync = True
         if should_sync:
             sync_artifact_registry_counts(conn, case_id=case_id)
+
+        # 7. Persist schema version marker so subsequent opens skip redundant DDL/view rebuilds
+        try:
+            cursor.execute(
+                """
+                INSERT INTO case_metadata (key, value)
+                VALUES ('wft_schema_version', ?)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+                """,
+                [WFT_SCHEMA_VERSION],
+            )
+        except Exception:
+            pass
+
+
+_MATERIALIZABLE_VIEW_PREFIXES: Tuple[str, ...] = (
+    "view_docs_",
+    "view_evtx_",
+    "view_refined_",
+)
+
+
+def drop_materialized_views(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) -> int:
+    """Drop all `mat__*` materialized view snapshots before a processing run."""
+    dropped = 0
+    with _acquire_case_lock(case_id):
+        cursor = conn.cursor()
+        try:
+            mat_tables = [
+                str(r[0])
+                for r in cursor.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'main' AND table_type = 'BASE TABLE' AND table_name LIKE 'mat__%';"
+                ).fetchall()
+            ]
+            for tbl in mat_tables:
+                try:
+                    cursor.execute(f'DROP TABLE IF EXISTS "{tbl}";')
+                    dropped += 1
+                except Exception as exc:
+                    print(f"[Schema] Warning dropping materialized table {tbl}: {exc}")
+        except Exception as exc:
+            print(f"[Schema] Warning listing materialized tables: {exc}")
+    return dropped
+
+
+def materialize_heavy_views(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) -> Dict[str, int]:
+    """
+    Materialize expensive read-only views (`view_docs_*`, `view_evtx_*`, `view_refined_*`)
+    into physical `mat__<view>` tables at pipeline finalization so interactive UI queries
+    never re-execute full-table window functions or regex scans on every page.
+    Never materializes views over mutable tables (keyword hits, malware, bookmarks).
+    """
+    results: Dict[str, int] = {}
+    with _acquire_case_lock(case_id):
+        cursor = conn.cursor()
+        try:
+            views = [
+                str(r[0])
+                for r in cursor.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'main' AND table_type = 'VIEW';"
+                ).fetchall()
+            ]
+        except Exception as exc:
+            print(f"[Schema] Warning listing views for materialization: {exc}")
+            return results
+
+        for vname in sorted(views):
+            if not any(vname.startswith(pfx) for pfx in _MATERIALIZABLE_VIEW_PREFIXES):
+                continue
+            mat_name = f"mat__{vname}"
+            try:
+                cursor.execute(f'CREATE OR REPLACE TABLE "{mat_name}" AS SELECT * FROM "{vname}";')
+                cnt = int(cursor.execute(f'SELECT COUNT(*) FROM "{mat_name}";').fetchone()[0] or 0)
+                results[mat_name] = cnt
+            except Exception as exc:
+                print(f"[Schema] Warning materializing view {vname}: {exc}")
+    return results
+
+
+def clean_legacy_synthetic_mft(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) -> bool:
+    """
+    Idempotently purge legacy synthetic partition placeholder rows from raw_mft ONCE per case,
+    persisting `legacy_mft_cleaned=1` in case_metadata so read endpoints never run DELETE scans.
+    """
+    with _acquire_case_lock(case_id):
+        cursor = conn.cursor()
+        try:
+            row = cursor.execute(
+                "SELECT value FROM case_metadata WHERE key = 'legacy_mft_cleaned' LIMIT 1;"
+            ).fetchone()
+            if row and str(row[0]).strip() == "1":
+                return False
+        except Exception:
+            pass
+        try:
+            has_mft = cursor.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'raw_mft' LIMIT 1;"
+            ).fetchone()
+            if has_mft:
+                cursor.execute(
+                    "DELETE FROM raw_mft WHERE regexp_matches(COALESCE(ParentPath, ''), '^\\.\\\\__[A-Z]+[0-9]+__');"
+                )
+            cursor.execute(
+                """
+                INSERT INTO case_metadata (key, value)
+                VALUES ('legacy_mft_cleaned', '1')
+                ON CONFLICT (key) DO UPDATE SET value = '1';
+                """
+            )
+            return True
+        except Exception as exc:
+            print(f"[Schema] Warning cleaning legacy synthetic MFT rows: {exc}")
+            return False
 
 
 def verify_core_tables(conn: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) -> List[str]:

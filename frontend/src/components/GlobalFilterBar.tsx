@@ -188,13 +188,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
       .then((stats) => {
         if (!cancelled && stats?.max_timestamp_utc) {
           setResolvedMaxTs(stats.max_timestamp_utc);
-          return;
         }
-        return apiClient.getCaseDashboard(caseId).then((dash) => {
-          if (!cancelled && dash?.max_timestamp_utc) {
-            setResolvedMaxTs(dash.max_timestamp_utc);
-          }
-        });
       })
       .catch(() => {
         apiClient

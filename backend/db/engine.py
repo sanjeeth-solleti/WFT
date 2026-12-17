@@ -1,6 +1,7 @@
 """
 Windows Forensic Toolkit (WFT) DFIR Suite - DuckDB Database Engine, Pagination & Keyword Search Manager
 """
+import ctypes
 import gc
 import hashlib
 import json
@@ -9,13 +10,72 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
 import duckdb
 
 from backend.config import get_case_db_path, get_case_dir
-from backend.db.schema import CORE_TABLES, init_schema, verify_core_tables
+from backend.db.schema import CORE_TABLES, WFT_SCHEMA_VERSION, init_schema, verify_core_tables
+from backend.db import query_cache
+try:
+    from backend.utils import hash_cache as _hash_cache
+except ImportError:
+    _hash_cache = None
+
+
+def _detect_system_ram_bytes() -> int:
+    """Return total physical RAM in bytes (best-effort, cross-platform)."""
+    try:
+        if os.name == "nt":
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return int(stat.ullTotalPhys)
+        elif hasattr(os, "sysconf"):
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                return int(pages) * int(page_size)
+    except Exception:
+        pass
+    return 0
+
+
+def _configure_duckdb_resources(conn: duckdb.DuckDBPyConnection, db_path: Path) -> None:
+    """Configure DuckDB temp_directory and memory_limit (~65% RAM) so large joins/sorts spill safely to disk."""
+    try:
+        tmp_dir = db_path.parent / ".duckdb_tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        esc_tmp = str(tmp_dir).replace("'", "''")
+        conn.execute(f"SET temp_directory='{esc_tmp}';")
+    except Exception:
+        pass
+    try:
+        env_mem = (os.environ.get("WFT_DUCKDB_MEMORY_LIMIT") or "").strip()
+        if env_mem:
+            esc_mem = env_mem.replace("'", "''")
+            conn.execute(f"SET memory_limit='{esc_mem}';")
+        else:
+            total_ram = _detect_system_ram_bytes()
+            if total_ram > 0:
+                target_mb = max(2048, int((total_ram * 0.65) // (1024 * 1024)))
+                conn.execute(f"SET memory_limit='{target_mb}MB';")
+    except Exception:
+        pass
 
 DEFAULT_DUCKDB_THREADS = 32
 
@@ -270,6 +330,8 @@ class DuckDBManager:
     _keyword_scan_locks: Dict[str, threading.Lock] = {}
     _case_threads: Dict[str, int] = {}
     _deleted_cases: Set[str] = set()
+    _active_readers: Dict[str, int] = {}
+    _readers_cv = threading.Condition()
 
     @classmethod
     def _resolve_db_key(cls, case_id: str) -> Tuple[Path, str]:
@@ -278,11 +340,67 @@ class DuckDBManager:
         return db_path, db_key
 
     @classmethod
+    def wait_for_readers(cls, db_key: str, timeout: float = 30.0) -> bool:
+        """Wait until all active lock-free read cursors for `db_key` have closed."""
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        with cls._readers_cv:
+            while cls._active_readers.get(db_key, 0) > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                cls._readers_cv.wait(timeout=remaining)
+            return True
+
+    @classmethod
+    def active_reader_count(cls, db_key: str) -> int:
+        with cls._readers_cv:
+            return int(cls._active_readers.get(db_key, 0))
+
+    @classmethod
+    @contextmanager
+    def read_cursor(cls, case_id: str) -> Iterator[duckdb.DuckDBPyConnection]:
+        """
+        Yield a thread-safe duplicate DuckDB cursor for concurrent read-only queries.
+        The per-case RLock is acquired ONLY briefly to fetch the connection and duplicate
+        a cursor; the query itself executes completely lock-free across threads.
+        """
+        with cls.get_lock(case_id):
+            conn = cls.get_connection(case_id, read_only=True)
+            cur = conn.cursor()
+            _, db_key = cls._resolve_db_key(case_id)
+            with cls._readers_cv:
+                cls._active_readers[db_key] = cls._active_readers.get(db_key, 0) + 1
+        try:
+            yield cur
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
+            with cls._readers_cv:
+                next_cnt = max(0, cls._active_readers.get(db_key, 1) - 1)
+                if next_cnt == 0:
+                    cls._active_readers.pop(db_key, None)
+                else:
+                    cls._active_readers[db_key] = next_cnt
+                cls._readers_cv.notify_all()
+
+    @classmethod
     def mark_case_deleted(cls, case_id: str) -> None:
         cid_clean = str(case_id or "").strip().lower()
         if cid_clean:
             with cls._instance_lock:
                 cls._deleted_cases.add(cid_clean)
+                try:
+                    _, target_key = cls._resolve_db_key(case_id)
+                except Exception:
+                    target_key = ""
+                cls._schema_initialized = {
+                    pair
+                    for pair in cls._schema_initialized
+                    if pair[0] != cid_clean and (not target_key or pair[1] != target_key)
+                }
+        query_cache.invalidate(case_id)
         cls.close_connection(case_id)
 
     @classmethod
@@ -377,6 +495,7 @@ class DuckDBManager:
                 )
 
             if ro_conn_to_close is not None:
+                cls.wait_for_readers(db_key)
                 try:
                     ro_conn_to_close.close()
                 except Exception:
@@ -385,6 +504,24 @@ class DuckDBManager:
             if read_only:
                 if not db_path.is_file():
                     raise FileNotFoundError(f"Case database does not exist: {db_path}")
+                force_ro_ui = (os.environ.get("WFT_DUCKDB_READONLY_UI") or "").strip() == "1"
+                if not force_ro_ui:
+                    # Open read-write in-process by default to eliminate RO/RW close-and-reopen churn
+                    # (pipeline runs in-process on a background thread). Fall back to read-only if
+                    # another OS process holds a write lock on the file.
+                    try:
+                        conn = cls._connect_with_retry(db_path=db_path, read_only=False, max_attempts=2)
+                        try:
+                            conn.cursor().execute(f"PRAGMA threads={threads};")
+                        except Exception:
+                            pass
+                        with cls._instance_lock:
+                            cls._connections[db_key] = conn
+                            cls._is_read_only[db_key] = False
+                            cls._ro_connections.discard(db_key)
+                        return conn
+                    except Exception:
+                        pass
                 conn = cls._connect_with_retry(db_path=db_path, read_only=True)
                 try:
                     conn.cursor().execute(f"PRAGMA threads={threads};")
@@ -424,6 +561,7 @@ class DuckDBManager:
             try:
                 conn = duckdb.connect(database=str(db_path), read_only=read_only)
                 conn.execute("SET GLOBAL TimeZone='UTC'")
+                _configure_duckdb_resources(conn, db_path)
                 return conn
             except Exception as exc:
                 last_err = exc
@@ -433,6 +571,7 @@ class DuckDBManager:
             raise last_err
         conn = duckdb.connect(database=str(db_path), read_only=read_only)
         conn.execute("SET GLOBAL TimeZone='UTC'")
+        _configure_duckdb_resources(conn, db_path)
         return conn
 
     @classmethod
@@ -462,6 +601,7 @@ class DuckDBManager:
             except Exception:
                 pass
             print(f"[DuckDBManager] Recovering poisoned connection for {case_id} ({err_str})...")
+            cls.wait_for_readers(db_key)
             try:
                 conn.close()
             except Exception:
@@ -520,12 +660,6 @@ class DuckDBManager:
             if target_key and target_key in cls._connections and target_key not in keys_to_close:
                 keys_to_close.append(target_key)
 
-            cls._schema_initialized = {
-                pair
-                for pair in cls._schema_initialized
-                if pair[0] != cid_lower and pair[1] != target_key and pair[1] not in keys_to_close
-            }
-
             lock_pairs: List[Tuple[str, threading.RLock]] = [
                 (k, cls._case_locks.get(k) or threading.RLock()) for k in keys_to_close
             ]
@@ -533,6 +667,7 @@ class DuckDBManager:
         # Acquire case_lock OUTSIDE _instance_lock to preserve global lock ordering
         for k, case_lock in lock_pairs:
             with case_lock:
+                cls.wait_for_readers(k)
                 with cls._instance_lock:
                     cls._is_read_only.pop(k, None)
                     cls._ro_connections.discard(k)
@@ -557,6 +692,7 @@ class DuckDBManager:
 
         for db_key, case_lock in items:
             with case_lock:
+                cls.wait_for_readers(db_key)
                 with cls._instance_lock:
                     cls._is_read_only.pop(db_key, None)
                     cls._ro_connections.discard(db_key)
@@ -569,23 +705,41 @@ class DuckDBManager:
                         print(f"[DuckDBManager] Warning while closing connection for {db_key}: {ex}")
 
 
-def init_case_db(case_id: str) -> Path:
+def init_case_db(case_id: str, force: bool = False) -> Path:
     DuckDBManager.unmark_case_deleted(case_id)
     db_path, db_key = DuckDBManager._resolve_db_key(case_id)
     schema_key = (case_id.lower(), db_key)
     with DuckDBManager.get_lock(case_id):
         conn = DuckDBManager.get_connection(case_id, read_only=False)
-        with DuckDBManager._instance_lock:
-            already_init = schema_key in DuckDBManager._schema_initialized
-        if already_init:
-            try:
-                has_reg = conn.cursor().execute(
-                    "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'artifact_registry' LIMIT 1;"
-                ).fetchone()
-                if has_reg:
-                    return db_path
-            except Exception:
-                pass
+        if not force:
+            with DuckDBManager._instance_lock:
+                already_init = schema_key in DuckDBManager._schema_initialized
+            if already_init:
+                try:
+                    has_reg = conn.cursor().execute(
+                        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'artifact_registry' LIMIT 1;"
+                    ).fetchone()
+                    if has_reg:
+                        return db_path
+                except Exception:
+                    pass
+            else:
+                # Check persistent schema version marker so reopening an initialized DB skips redundant DDL/sync
+                try:
+                    cur = conn.cursor()
+                    has_reg = cur.execute(
+                        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'artifact_registry' LIMIT 1;"
+                    ).fetchone()
+                    if has_reg:
+                        ver_row = cur.execute(
+                            "SELECT value FROM case_metadata WHERE key = 'wft_schema_version' LIMIT 1;"
+                        ).fetchone()
+                        if ver_row and str(ver_row[0]).strip() == WFT_SCHEMA_VERSION:
+                            with DuckDBManager._instance_lock:
+                                DuckDBManager._schema_initialized.add(schema_key)
+                            return db_path
+                except Exception:
+                    pass
         init_schema(conn, case_id=case_id)
         with DuckDBManager._instance_lock:
             DuckDBManager._schema_initialized.add(schema_key)
@@ -600,11 +754,9 @@ def validate_table_or_column_name(name: str) -> str:
 
 def get_table_columns(case_id: str, table_name: str, read_only: bool = False) -> List[str]:
     clean_table = validate_table_or_column_name(table_name)
-    with DuckDBManager.get_lock(case_id):
-        conn = DuckDBManager.get_connection(case_id, read_only=read_only)
-        cursor = conn.cursor()
-        describe_rows = cursor.execute(f'DESCRIBE "{clean_table}";').fetchall()
-        return [str(row[0]) for row in describe_rows]
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        cols, _, _, _ = query_cache.table_meta(case_id, cursor, clean_table)
+        return list(cols)
 
 
 def query_paginated(
@@ -622,15 +774,11 @@ def query_paginated(
     read_only: bool = False,
 ) -> Dict[str, Any]:
     clean_table = validate_table_or_column_name(table_name)
-    with DuckDBManager.get_lock(case_id):
-        conn = DuckDBManager.get_connection(case_id, read_only=read_only)
-        cursor = conn.cursor()
-
-        columns = get_table_columns(case_id, clean_table, read_only=read_only)
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        physical_table = query_cache.resolve_physical_table(case_id, cursor, clean_table)
+        columns, col_types, total_count, _is_view = query_cache.table_meta(case_id, cursor, clean_table)
         if not columns:
             return {"columns": [], "rows": [], "total_count": 0, "filtered_count": 0}
-
-        total_count = cursor.execute(f'SELECT COUNT(*) FROM "{clean_table}";').fetchone()[0]
 
         col_lookup = {c.lower(): c for c in columns}
         sort_direction = "DESC" if str(sort_dir).upper() == "DESC" else "ASC"
@@ -656,11 +804,10 @@ def query_paginated(
         params: List[Any] = []
 
         if search and search.strip():
-            escaped_term = escape_like(search.strip())
-            search_pattern = f"%{escaped_term}%"
-            ilike_clauses = [f'CAST("{col}" AS VARCHAR) ILIKE ? ESCAPE \'\\\'' for col in columns]
-            where_conditions.append(f"({' OR '.join(ilike_clauses)})")
-            params.extend([search_pattern] * len(columns))
+            s_clause, s_params = query_cache.build_smart_search_clauses(columns, col_types, search.strip(), escape_like)
+            if s_clause:
+                where_conditions.append(s_clause)
+                params.extend(s_params)
 
         if parsed_filters:
             col_map = {c.lower(): c for c in columns}
@@ -668,18 +815,24 @@ def query_paginated(
                 actual_col = col_map.get(col_key.lower())
                 if actual_col and isinstance(filter_vals, (list, tuple, set)) and len(filter_vals) > 0:
                     placeholders = ", ".join(["?"] * len(filter_vals))
-                    where_conditions.append(f'CAST("{actual_col}" AS VARCHAR) IN ({placeholders})')
+                    ctype = col_types.get(actual_col.lower(), "VARCHAR").upper()
+                    if any(t in ctype for t in ("CHAR", "TEXT", "STRING")):
+                        where_conditions.append(f'"{actual_col}" IN ({placeholders})')
+                    else:
+                        where_conditions.append(f'CAST("{actual_col}" AS VARCHAR) IN ({placeholders})')
                     params.extend([str(v) for v in filter_vals])
 
         if (start_time and str(start_time).strip()) or (end_time and str(end_time).strip()):
             time_cols = [c for c in columns if any(t in c.lower() for t in ["time", "date", "created", "modified", "lastrun", "timestamp"])]
             if time_cols:
                 primary_time_col = next((c for c in time_cols if "timestamp" in c.lower() or "utc" in c.lower() or "created" in c.lower()), time_cols[0])
+                t_type = col_types.get(primary_time_col.lower(), "VARCHAR").upper()
+                t_expr = f'"{primary_time_col}"' if "TIMESTAMP" in t_type else f'TRY_CAST("{primary_time_col}" AS TIMESTAMP)'
                 if start_time and str(start_time).strip():
-                    where_conditions.append(f'TRY_CAST("{primary_time_col}" AS TIMESTAMP) >= TRY_CAST(? AS TIMESTAMP)')
+                    where_conditions.append(f'{t_expr} >= TRY_CAST(? AS TIMESTAMP)')
                     params.append(str(start_time).strip())
                 if end_time and str(end_time).strip():
-                    where_conditions.append(f'TRY_CAST("{primary_time_col}" AS TIMESTAMP) <= TRY_CAST(? AS TIMESTAMP)')
+                    where_conditions.append(f'{t_expr} <= TRY_CAST(? AS TIMESTAMP)')
                     params.append(str(end_time).strip())
 
         tag_list: List[str] = []
@@ -708,15 +861,17 @@ def query_paginated(
         where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
 
         if where_clause:
-            filtered_count = cursor.execute(
-                f'SELECT COUNT(*) FROM "{clean_table}" {where_clause};',
-                params,
-            ).fetchone()[0]
+            cnt_key = "cnt:" + physical_table + ":" + hashlib.sha1((where_clause + json.dumps(params, default=str)).encode("utf-8", errors="ignore")).hexdigest()
+            filtered_count = query_cache.cached(
+                case_id,
+                cnt_key,
+                lambda: int(cursor.execute(f'SELECT COUNT(*) FROM "{physical_table}" {where_clause};', params).fetchone()[0] or 0),
+            )
         else:
             filtered_count = total_count
 
         fetch_query = (
-            f'SELECT * FROM "{clean_table}" '
+            f'SELECT * FROM "{physical_table}" '
             f'{where_clause} '
             f'ORDER BY "{sort_column}" {sort_direction} '
             f'LIMIT ? OFFSET ?;'
@@ -852,26 +1007,27 @@ def get_distinct_column_values(
     read_only: bool = False,
 ) -> List[Dict[str, Any]]:
     clean_table = validate_table_or_column_name(table_name)
-    with DuckDBManager.get_lock(case_id):
-        conn = DuckDBManager.get_connection(case_id, read_only=read_only)
-        cursor = conn.cursor()
-
-        columns = [str(r[0]) for r in cursor.execute(f'DESCRIBE "{clean_table}";').fetchall()]
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        physical_table = query_cache.resolve_physical_table(case_id, cursor, clean_table)
+        columns, _, _, _ = query_cache.table_meta(case_id, cursor, clean_table)
         col_lookup = {c.lower(): c for c in columns}
         col_clean = str(column_name).strip().lower()
         if col_clean not in col_lookup:
             raise ValueError(f"Column '{column_name}' not found in table '{clean_table}'. Valid columns: {columns}")
         actual_col = col_lookup[col_clean]
 
-        query = (
-            f'SELECT CAST("{actual_col}" AS VARCHAR) AS val, COUNT(*) AS cnt '
-            f'FROM "{clean_table}" '
-            f'GROUP BY val '
-            f'ORDER BY cnt DESC '
-            f'LIMIT ?;'
-        )
-        rows = cursor.execute(query, [limit]).fetchall()
-        return [{"value": r[0], "count": r[1]} for r in rows]
+        def _compute() -> List[Dict[str, Any]]:
+            query = (
+                f'SELECT CAST("{actual_col}" AS VARCHAR) AS val, COUNT(*) AS cnt '
+                f'FROM "{physical_table}" '
+                f'GROUP BY val '
+                f'ORDER BY cnt DESC '
+                f'LIMIT ?;'
+            )
+            rows = cursor.execute(query, [limit]).fetchall()
+            return [{"value": r[0], "count": r[1]} for r in rows]
+
+        return query_cache.cached(case_id, f"distinct:{physical_table}:{actual_col}:{limit}", _compute)
 
 
 def _build_centered_snippet(text: str, start_idx: int, end_idx: int, col_label: Optional[str] = None) -> str:
@@ -928,7 +1084,15 @@ def _scan_single_raw_file(
         return hits
 
     restored_src = restore_evidence_path(str(file_path), case_dir=case_dir, vfs_lookup=vfs_lookup)
-    file_sha256 = hashlib.sha256(raw_bytes).hexdigest().lower()
+    file_sha256 = (
+        _hash_cache.get(file_path, size=st.st_size, mtime_ns=st.st_mtime_ns)
+        if _hash_cache is not None
+        else None
+    )
+    if not file_sha256:
+        file_sha256 = hashlib.sha256(raw_bytes).hexdigest().lower()
+        if _hash_cache is not None:
+            _hash_cache.put(file_path, file_sha256, size=st.st_size, mtime_ns=st.st_mtime_ns)
 
     # Prepare UTF-16LE text & BOM offset
     u16_bom = 2 if raw_bytes.startswith(b"\xff\xfe") else 0
@@ -1067,20 +1231,33 @@ def _scan_single_raw_file(
     return hits
 
 
-def _collect_raw_scannable_files(case_dir: Path) -> List[Tuple[Path, str, str]]:
+def _collect_raw_scannable_files(
+    case_dir: Path,
+    raw_scan_dirs: Optional[Iterable[Union[str, Path]]] = None,
+) -> List[Tuple[Path, str, str]]:
     """
-    Collect candidate text/log/script/config/carved files under <case_dir>/staging and <case_dir>/carved.
+    Collect candidate text/log/script/config/carved files under <case_dir>/staging and <case_dir>/carved
+    (or only the explicitly requested raw_scan_dirs when provided).
     Orders Enrichment/UserFiles/VSS copies ahead of secondary parser copies so deduplication keeps
     full restored volume paths (C:\\...) over flat staging paths ([STAGED] ...).
     """
     candidates: List[Tuple[Path, str, str]] = []
-    staging_dir = case_dir / "staging"
-    carved_dir = case_dir / "carved"
+    if raw_scan_dirs is not None:
+        scan_roots: List[Tuple[Path, str, str]] = []
+        for rd in raw_scan_dirs:
+            p = Path(rd)
+            name_low = p.name.lower()
+            if "carved" in name_low or "bulk_extractor" in name_low:
+                scan_roots.append((p, "carved_files", "Carved File"))
+            else:
+                scan_roots.append((p, "raw_staged_file", "Raw Staged File"))
+    else:
+        scan_roots = [
+            (case_dir / "staging", "raw_staged_file", "Raw Staged File"),
+            (case_dir / "carved", "carved_files", "Carved File"),
+        ]
 
-    for root_dir, tbl_label, art_label in (
-        (staging_dir, "raw_staged_file", "Raw Staged File"),
-        (carved_dir, "carved_files", "Carved File"),
-    ):
+    for root_dir, tbl_label, art_label in scan_roots:
         if not root_dir.exists() or not root_dir.is_dir():
             continue
         for fpath in root_dir.rglob("*"):
@@ -1338,17 +1515,24 @@ def scan_keywords_for_case(
     case_id: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
     max_workers: int = 32,
+    only_tables: Optional[Iterable[str]] = None,
+    raw_scan_dirs: Optional[Iterable[Union[str, Path]]] = None,
 ) -> int:
     """
     Zero-spurious-hit, thread-safe, full-column + multi-threaded raw UTF-8/UTF-16LE keyword scanner (F18):
       - Serialized per case_id via DuckDBManager.get_keyword_scan_lock(case_id) (zero TOCTOU race)
       - Escapes \\, %, and _ wildcards with ESCAPE '\\' and preserves intentional whitespace keywords
-      - Evaluates ALL text/searchable columns individually while deduplicating synced combined/granular tables & alias columns
+      - Evaluates VARCHAR/text columns using one combined SQL query per table via read_cursor (write lock only for final insert)
+      - Supports incremental scans via only_tables / raw_scan_dirs (for post-BE/carver updates without rescanning the whole DB)
       - Scans raw staged & carved files concurrently in both UTF-8 and UTF-16LE with errors='replace' and staging/SQL deduplication
-      - Atomically replaces parsed_keyword_hits & updates case_keywords.hit_count under the final write lock
+      - Atomically replaces (or incrementally merges) parsed_keyword_hits & updates case_keywords.hit_count under the final write lock
     """
     workers = clamp_threads(max_workers)
     case_dir = get_case_db_path(case_id).parent
+    is_incremental = (only_tables is not None) or (raw_scan_dirs is not None)
+    only_tables_set: Optional[Set[str]] = (
+        {str(t).strip() for t in only_tables if str(t).strip()} if only_tables is not None else None
+    )
 
     with DuckDBManager.get_keyword_scan_lock(case_id):
         vfs_lookup: Dict[str, str] = {}
@@ -1548,15 +1732,23 @@ def scan_keywords_for_case(
                 "entity_connections",
             }
             candidate_tables = [
-                t for t in all_base_tables if t not in excluded and not t.startswith("view_")
+                t
+                for t in all_base_tables
+                if t not in excluded and not t.startswith("view_") and not t.startswith("mat__")
             ]
+            if only_tables_set is not None:
+                candidate_tables = [t for t in candidate_tables if t in only_tables_set]
 
+            # O(1) non-empty probe (LIMIT 1) instead of full COUNT(*) across multi-million row tables
             table_row_counts: Dict[str, int] = {}
             table_cols_map: Dict[str, Set[str]] = {}
             table_desc_cache: Dict[str, List[Any]] = {}
-            for tbl in candidate_tables:
+            probe_tables = list(candidate_tables)
+            # Also probe granular tables needed by _build_combined_dedup_filter when full scan runs
+            for tbl in probe_tables:
                 try:
-                    rc = int(cursor.execute(f'SELECT COUNT(*) FROM "{tbl}";').fetchone()[0] or 0)
+                    has_row = cursor.execute(f'SELECT 1 FROM "{tbl}" LIMIT 1;').fetchone()
+                    rc = 1 if has_row is not None else 0
                     table_row_counts[tbl] = rc
                     if rc > 0:
                         d_rows = cursor.execute(f'DESCRIBE "{tbl}";').fetchall()
@@ -1602,10 +1794,12 @@ def scan_keywords_for_case(
                 )
                 sha_col = col_lookup_low.get("sha256")
                 fname_col = col_lookup_low.get("file_name")
+                # Search VARCHAR/text columns only (avoids casting BIGINT/TIMESTAMP/DOUBLE/BOOLEAN on millions of rows)
                 search_cols = [
                     str(r[0])
                     for r in desc_rows
-                    if str(r[0]) != "_row_id" and "BLOB" not in str(r[1]).upper() and "BYTEA" not in str(r[1]).upper()
+                    if str(r[0]) != "_row_id"
+                    and any(tok in str(r[1]).upper() for tok in ("CHAR", "TEXT", "STRING"))
                 ]
                 if not search_cols:
                     continue
@@ -1623,44 +1817,57 @@ def scan_keywords_for_case(
                 select_list_sql = ", ".join([f'"{c}"' for c in ordered_cols])
                 col_idx_map = {c: i for i, c in enumerate(ordered_cols)}
 
-                for kw_spec in compiled_keywords:
-                    kw_id_str = kw_spec["keyword_id"]
-                    kw_clean = kw_spec["keyword"]
-                    is_rx = kw_spec["is_regex"]
-                    is_cs = kw_spec["is_case_sensitive"]
-                    rx_obj: re.Pattern = kw_spec["regex"]
+                row_limit_sql = " LIMIT 25000" if tbl in ("parsed_bulk_extractor_features", "raw_mft", "raw_usnjrnl") else ""
 
-                    row_limit_sql = " LIMIT 25000" if tbl in ("parsed_bulk_extractor_features", "raw_mft", "raw_usnjrnl") else ""
-                    with DuckDBManager.get_lock(case_id):
-                        q_conn = conn if conn is not None else DuckDBManager.get_connection(case_id, read_only=False)
-                        q_cursor = q_conn.cursor()
+                # Combined single-pass query per table (chunked at 40 keywords to keep SQL expression depth small)
+                # Uses read_cursor when no custom conn was injected, so other writers/readers are never blocked.
+                kw_chunk_size = 40
+                for chunk_start in range(0, len(compiled_keywords), kw_chunk_size):
+                    kw_chunk = compiled_keywords[chunk_start : chunk_start + kw_chunk_size]
+                    or_clauses: List[str] = []
+                    sql_params: List[Any] = []
+                    for kw_spec in kw_chunk:
+                        kw_clean = kw_spec["keyword"]
+                        is_rx = kw_spec["is_regex"]
+                        is_cs = kw_spec["is_case_sensitive"]
                         if is_rx:
                             rx_opt = "c" if is_cs else "i"
-                            clauses = [f'regexp_matches(CAST("{c}" AS VARCHAR), ?, \'{rx_opt}\')' for c in search_cols]
-                            match_where = f"({' OR '.join(clauses)})"
-                            full_where = f"{match_where} AND ({dedup_filter_sql})" if dedup_filter_sql else match_where
-                            sql_params = [kw_clean] * len(search_cols)
+                            for c in search_cols:
+                                or_clauses.append(f'regexp_matches("{c}", ?, \'{rx_opt}\')')
+                                sql_params.append(kw_clean)
+                        else:
+                            like_op = "LIKE" if is_cs else "ILIKE"
+                            like_pat = f"%{escape_like(kw_clean)}%"
+                            for c in search_cols:
+                                or_clauses.append(f'"{c}" {like_op} ? ESCAPE \'\\\'')
+                                sql_params.append(like_pat)
+
+                    if not or_clauses:
+                        continue
+                    match_where = f"({' OR '.join(or_clauses)})"
+                    full_where = f"{match_where} AND ({dedup_filter_sql})" if dedup_filter_sql else match_where
+                    q_sql = f'SELECT {select_list_sql} FROM "{tbl}" WHERE {full_where}{row_limit_sql};'
+
+                    candidate_rows: List[Tuple[Any, ...]] = []
+                    query_ok = False
+                    if conn is None:
+                        try:
+                            with DuckDBManager.read_cursor(case_id) as rcur:
+                                candidate_rows = rcur.execute(q_sql, sql_params).fetchall()
+                                query_ok = True
+                        except Exception:
+                            query_ok = False
+                    if not query_ok:
+                        with DuckDBManager.get_lock(case_id):
+                            q_conn = conn if conn is not None else DuckDBManager.get_connection(case_id, read_only=False)
+                            q_cursor = q_conn.cursor()
                             try:
-                                candidate_rows = q_cursor.execute(
-                                    f'SELECT {select_list_sql} FROM "{tbl}" WHERE {full_where}{row_limit_sql};',
-                                    sql_params,
-                                ).fetchall()
+                                candidate_rows = q_cursor.execute(q_sql, sql_params).fetchall()
                             except Exception:
                                 fb_where = f"WHERE {dedup_filter_sql}" if dedup_filter_sql else ""
                                 candidate_rows = q_cursor.execute(
                                     f'SELECT {select_list_sql} FROM "{tbl}" {fb_where}{row_limit_sql};'
                                 ).fetchall()
-                        else:
-                            like_op = "LIKE" if is_cs else "ILIKE"
-                            like_pat = f"%{escape_like(kw_clean)}%"
-                            clauses = [f'CAST("{c}" AS VARCHAR) {like_op} ? ESCAPE \'\\\'' for c in search_cols]
-                            match_where = f"({' OR '.join(clauses)})"
-                            full_where = f"{match_where} AND ({dedup_filter_sql})" if dedup_filter_sql else match_where
-                            sql_params = [like_pat] * len(search_cols)
-                            candidate_rows = q_cursor.execute(
-                                f'SELECT {select_list_sql} FROM "{tbl}" WHERE {full_where}{row_limit_sql};',
-                                sql_params,
-                            ).fetchall()
 
                     for r_tuple in candidate_rows:
                         raw_rid = r_tuple[col_idx_map[id_col]]
@@ -1685,102 +1892,109 @@ def scan_keywords_for_case(
                         if not row_fname_low and s_file:
                             row_fname_low = os.path.basename(s_file.replace("/", "\\")).strip().lower()
 
-                        row_emitted_any = False
-                        for s_col in search_cols:
-                            cell_val = r_tuple[col_idx_map[s_col]]
-                            if cell_val is None:
-                                continue
-                            cell_str = str(cell_val)
-                            if not cell_str:
-                                continue
+                        for kw_spec in kw_chunk:
+                            kw_id_str = kw_spec["keyword_id"]
+                            kw_clean = kw_spec["keyword"]
+                            is_rx = kw_spec["is_regex"]
+                            is_cs = kw_spec["is_case_sensitive"]
+                            rx_obj: re.Pattern = kw_spec["regex"]
 
-                            # DocumentParser synthesizes parsed_text_documents.title from the first line of content_preview;
-                            # skip title when content_preview/text_preview/full_text on the same row already carries the match.
-                            if tbl == "parsed_text_documents" and s_col.lower() == "title":
-                                body_matched = False
-                                for body_key in ("content_preview", "text_preview", "full_text"):
-                                    b_col = col_lookup_low.get(body_key)
-                                    if b_col and b_col in col_idx_map:
-                                        b_str = str(r_tuple[col_idx_map[b_col]] or "")
-                                        if b_str and (cell_str in b_str or rx_obj.search(b_str)):
-                                            body_matched = True
-                                            break
-                                if body_matched:
+                            row_emitted_any = False
+                            for s_col in search_cols:
+                                cell_val = r_tuple[col_idx_map[s_col]]
+                                if cell_val is None:
+                                    continue
+                                cell_str = str(cell_val)
+                                if not cell_str:
                                     continue
 
-                            # Skip file_name when a path column on the same row already carries the filename match
-                            if s_col.lower() == "file_name":
-                                path_matched = False
-                                for path_key in ("file_path", "vfs_path", "local_path", "cloud_path", "cloud_path_or_id", "target_path"):
-                                    p_col = col_lookup_low.get(path_key)
-                                    if p_col and p_col in col_idx_map:
-                                        p_str = str(r_tuple[col_idx_map[p_col]] or "")
-                                        if p_str and cell_str.lower() in p_str.lower() and rx_obj.search(p_str):
-                                            path_matched = True
-                                            break
-                                if path_matched:
-                                    continue
+                                # DocumentParser synthesizes parsed_text_documents.title from the first line of content_preview;
+                                # skip title when content_preview/text_preview/full_text on the same row already carries the match.
+                                if tbl == "parsed_text_documents" and s_col.lower() == "title":
+                                    body_matched = False
+                                    for body_key in ("content_preview", "text_preview", "full_text"):
+                                        b_col = col_lookup_low.get(body_key)
+                                        if b_col and b_col in col_idx_map:
+                                            b_str = str(r_tuple[col_idx_map[b_col]] or "")
+                                            if b_str and (cell_str in b_str or rx_obj.search(b_str)):
+                                                body_matched = True
+                                                break
+                                    if body_matched:
+                                        continue
 
-                            # Skip duplicate compatibility-alias columns holding identical text on the same row
-                            prim_low = _COMPAT_ALIAS_PRIMARY.get(s_col.lower())
-                            if prim_low and prim_low in col_lookup_low:
-                                prim_col = col_lookup_low[prim_low]
-                                if prim_col in col_idx_map:
-                                    prim_val = str(r_tuple[col_idx_map[prim_col]] or "")
-                                    if prim_val:
-                                        if prim_val == cell_str:
-                                            continue
-                                        if s_col.lower() == "source_file" and (
-                                            restore_evidence_path(prim_val, case_dir=case_dir, vfs_lookup=vfs_lookup).lower()
-                                            == restore_evidence_path(cell_str, case_dir=case_dir, vfs_lookup=vfs_lookup).lower()
-                                        ):
-                                            continue
+                                # Skip file_name when a path column on the same row already carries the filename match
+                                if s_col.lower() == "file_name":
+                                    path_matched = False
+                                    for path_key in ("file_path", "vfs_path", "local_path", "cloud_path", "cloud_path_or_id", "target_path"):
+                                        p_col = col_lookup_low.get(path_key)
+                                        if p_col and p_col in col_idx_map:
+                                            p_str = str(r_tuple[col_idx_map[p_col]] or "")
+                                            if p_str and cell_str.lower() in p_str.lower() and rx_obj.search(p_str):
+                                                path_matched = True
+                                                break
+                                    if path_matched:
+                                        continue
 
-                            m = rx_obj.search(cell_str)
-                            if m:
-                                snippet = _build_centered_snippet(cell_str, m.start(), m.end(), s_col)
-                                all_emitted_hits.append([
-                                    hit_row_id,
-                                    kw_id_str,
-                                    kw_clean,
-                                    is_rx,
-                                    is_cs,
-                                    art_label,
-                                    tbl,
-                                    s_rid,
-                                    s_col,
-                                    int(m.start()),
-                                    "table",
-                                    snippet,
-                                    s_file,
-                                ])
-                                hit_row_id += 1
-                                hit_counts_by_id[kw_id_str] = hit_counts_by_id.get(kw_id_str, 0) + 1
-                                row_emitted_any = True
+                                # Skip duplicate compatibility-alias columns holding identical text on the same row
+                                prim_low = _COMPAT_ALIAS_PRIMARY.get(s_col.lower())
+                                if prim_low and prim_low in col_lookup_low:
+                                    prim_col = col_lookup_low[prim_low]
+                                    if prim_col in col_idx_map:
+                                        prim_val = str(r_tuple[col_idx_map[prim_col]] or "")
+                                        if prim_val:
+                                            if prim_val == cell_str:
+                                                continue
+                                            if s_col.lower() == "source_file" and (
+                                                restore_evidence_path(prim_val, case_dir=case_dir, vfs_lookup=vfs_lookup).lower()
+                                                == restore_evidence_path(cell_str, case_dir=case_dir, vfs_lookup=vfs_lookup).lower()
+                                            ):
+                                                continue
 
-                        if row_emitted_any and tbl == "parsed_text_documents":
-                            canon_doc_low = ""
-                            if s_file:
-                                s_low = s_file.lower()
-                                text_doc_covered_paths.add((kw_id_str, s_low))
-                                if not s_low.startswith(("[staged]", "[vss#", "[carved]")):
-                                    canon_doc_low = _format_vfs_path(s_file).lower()
-                                    text_doc_covered_paths.add((kw_id_str, canon_doc_low))
-                                else:
-                                    canon_doc_low = s_low
-                            if raw_src:
-                                raw_src_str = str(raw_src)
-                                raw_low = raw_src_str.replace("/", "\\").lower()
-                                text_doc_covered_paths.add((kw_id_str, raw_low))
-                                if not raw_low.startswith(("[staged]", "[vss#", "[carved]")):
-                                    vfs_norm_low = _format_vfs_path(raw_src_str).lower()
-                                    text_doc_covered_paths.add((kw_id_str, vfs_norm_low))
-                                    if not canon_doc_low:
-                                        canon_doc_low = vfs_norm_low
-                            if row_sha:
-                                text_doc_covered_hashes.setdefault((kw_id_str, row_sha), set()).add(canon_doc_low)
-                            elif row_fname_low:
-                                text_doc_unhashed_fnames.add((kw_id_str, row_fname_low))
+                                m = rx_obj.search(cell_str)
+                                if m:
+                                    snippet = _build_centered_snippet(cell_str, m.start(), m.end(), s_col)
+                                    all_emitted_hits.append([
+                                        hit_row_id,
+                                        kw_id_str,
+                                        kw_clean,
+                                        is_rx,
+                                        is_cs,
+                                        art_label,
+                                        tbl,
+                                        s_rid,
+                                        s_col,
+                                        int(m.start()),
+                                        "table",
+                                        snippet,
+                                        s_file,
+                                    ])
+                                    hit_row_id += 1
+                                    hit_counts_by_id[kw_id_str] = hit_counts_by_id.get(kw_id_str, 0) + 1
+                                    row_emitted_any = True
+
+                            if row_emitted_any and tbl == "parsed_text_documents":
+                                canon_doc_low = ""
+                                if s_file:
+                                    s_low = s_file.lower()
+                                    text_doc_covered_paths.add((kw_id_str, s_low))
+                                    if not s_low.startswith(("[staged]", "[vss#", "[carved]")):
+                                        canon_doc_low = _format_vfs_path(s_file).lower()
+                                        text_doc_covered_paths.add((kw_id_str, canon_doc_low))
+                                    else:
+                                        canon_doc_low = s_low
+                                if raw_src:
+                                    raw_src_str = str(raw_src)
+                                    raw_low = raw_src_str.replace("/", "\\").lower()
+                                    text_doc_covered_paths.add((kw_id_str, raw_low))
+                                    if not raw_low.startswith(("[staged]", "[vss#", "[carved]")):
+                                        vfs_norm_low = _format_vfs_path(raw_src_str).lower()
+                                        text_doc_covered_paths.add((kw_id_str, vfs_norm_low))
+                                        if not canon_doc_low:
+                                            canon_doc_low = vfs_norm_low
+                                if row_sha:
+                                    text_doc_covered_hashes.setdefault((kw_id_str, row_sha), set()).add(canon_doc_low)
+                                elif row_fname_low:
+                                    text_doc_unhashed_fnames.add((kw_id_str, row_fname_low))
             except Exception as scan_err:
                 print(f"[KeywordScanner] Notice scanning table {tbl}: {scan_err}")
 
@@ -1788,7 +2002,7 @@ def scan_keywords_for_case(
         raw_file_hits: List[Dict[str, Any]] = []
         if compiled_keywords:
             try:
-                raw_files = _collect_raw_scannable_files(case_dir)
+                raw_files = _collect_raw_scannable_files(case_dir, raw_scan_dirs=raw_scan_dirs)
                 if raw_files:
                     pool_size = max(1, min(workers, 32, len(raw_files)))
                     with ThreadPoolExecutor(max_workers=pool_size) as pool:
@@ -1899,7 +2113,29 @@ def scan_keywords_for_case(
                         final_hit_row_id += 1
                         final_hit_counts[kw_id_str] = final_hit_counts.get(kw_id_str, 0) + 1
 
-                    cursor.execute("DELETE FROM parsed_keyword_hits;")
+                    if is_incremental:
+                        tables_to_clear: Set[str] = set(candidate_tables)
+                        if raw_scan_dirs is not None:
+                            for rd in raw_scan_dirs:
+                                nm = Path(rd).name.lower()
+                                if "carved" in nm or "bulk_extractor" in nm:
+                                    tables_to_clear.add("carved_files")
+                                else:
+                                    tables_to_clear.add("raw_staged_file")
+                        if tables_to_clear:
+                            ph = ", ".join(["?"] * len(tables_to_clear))
+                            cursor.execute(
+                                f"DELETE FROM parsed_keyword_hits WHERE source_table IN ({ph});",
+                                list(tables_to_clear),
+                            )
+                        base_row_id = int(
+                            cursor.execute("SELECT COALESCE(MAX(_row_id), 0) FROM parsed_keyword_hits;").fetchone()[0] or 0
+                        )
+                        if base_row_id > 0:
+                            for idx_r, row_item in enumerate(final_emitted_hits, start=base_row_id + 1):
+                                row_item[0] = idx_r
+                    else:
+                        cursor.execute("DELETE FROM parsed_keyword_hits;")
 
                     if final_emitted_hits:
                         inserted_fast = False
@@ -1964,11 +2200,21 @@ def scan_keywords_for_case(
                                 final_emitted_hits,
                             )
 
-                    for kw_id_str, exact_cnt in final_hit_counts.items():
-                        cursor.execute(
-                            "UPDATE case_keywords SET hit_count = ? WHERE keyword_id = ?;",
-                            [int(exact_cnt), kw_id_str],
-                        )
+                    if is_incremental:
+                        cursor.execute("UPDATE case_keywords SET hit_count = 0;")
+                        for k_id_db, k_cnt_db in cursor.execute(
+                            "SELECT keyword_id, COUNT(*) FROM parsed_keyword_hits GROUP BY keyword_id;"
+                        ).fetchall():
+                            cursor.execute(
+                                "UPDATE case_keywords SET hit_count = ? WHERE keyword_id = ?;",
+                                [int(k_cnt_db or 0), str(k_id_db)],
+                            )
+                    else:
+                        for kw_id_str, exact_cnt in final_hit_counts.items():
+                            cursor.execute(
+                                "UPDATE case_keywords SET hit_count = ? WHERE keyword_id = ?;",
+                                [int(exact_cnt), kw_id_str],
+                            )
 
                     total_hit_rows = cursor.execute("SELECT COUNT(*) FROM parsed_keyword_hits;").fetchone()[0]
                     tables_after = {

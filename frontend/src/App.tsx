@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   apiClient,
+  clearApiCache,
   CaseSummary,
   ArtifactRegistryResponse,
   ArtifactItem,
@@ -328,6 +329,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    clearApiCache();
     setCaseMaxTimestampUtc(null);
     if (currentCaseId) {
       loadRegistry(currentCaseId);
@@ -367,6 +369,7 @@ export const App: React.FC = () => {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
+    clearApiCache(currentCaseId || undefined);
     try {
       await loadCases(currentCaseId);
       if (currentCaseId) {
@@ -401,9 +404,12 @@ export const App: React.FC = () => {
           }
           return next;
         });
-        if (res.status === 'SUCCESS' || res.status === 'COMPLETED') {
-          loadCases(runningCaseId);
-          loadRegistry(runningCaseId);
+        if (res.status === 'SUCCESS' || res.status === 'COMPLETED' || res.status === 'FAILED' || res.status === 'ERROR') {
+          clearApiCache(runningCaseId);
+          if (res.status === 'SUCCESS' || res.status === 'COMPLETED') {
+            loadCases(runningCaseId);
+            loadRegistry(runningCaseId);
+          }
         }
       } catch (err: any) {
         const msg = String(err?.message || err || '');

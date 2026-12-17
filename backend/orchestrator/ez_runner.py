@@ -69,16 +69,24 @@ def _bind_case_dir_if_needed(case_id: str, case_dir: Path) -> None:
 
 
 def _file_digest_key(path: Path) -> Tuple[int, str]:
-    """Return (file_size, sha256_hex) for exact duplicate staging detection."""
+    """Return (file_size, sha256_hex) sampled over (size + first 1 MB + last 1 MB) for fast duplicate detection."""
     st = path.stat()
+    sz = int(st.st_size)
     h = hashlib.sha256()
+    h.update(str(sz).encode("ascii"))
+    chunk_len = 1024 * 1024
     with open(path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return (st.st_size, h.hexdigest())
+        if sz <= 2 * chunk_len:
+            while True:
+                chunk = f.read(chunk_len)
+                if not chunk:
+                    break
+                h.update(chunk)
+        else:
+            h.update(f.read(chunk_len))
+            f.seek(max(0, sz - chunk_len))
+            h.update(f.read(chunk_len))
+    return (sz, h.hexdigest())
 
 
 _NON_SQLITE_EXTS: Set[str] = {
@@ -218,6 +226,7 @@ class EZToolRunner:
         self.max_workers = max(1, min(32, 32 if max_workers is None else int(max_workers)))
         self._log_lock = threading.Lock()
         self._last_log_msg: Optional[str] = None
+        self._rla_done: bool = False
 
         # Ensure base directories exist
         self.staging_dir.mkdir(parents=True, exist_ok=True)
@@ -290,8 +299,9 @@ class EZToolRunner:
 
     @staticmethod
     def _resolve_subprocess_timeout(timeout: Optional[int]) -> Optional[int]:
-        """Resolve effective subprocess timeout. Default None (unlimited) for 500GB+ images;
-        set WFT_TOOL_TIMEOUT_SECONDS to a positive integer to enforce a cap."""
+        """Resolve effective subprocess timeout.
+        When timeout is None, defaults to WFT_TOOL_TIMEOUT_SECONDS (default 21600s / 6h; 0 = unlimited).
+        """
         raw_env = (os.environ.get("WFT_TOOL_TIMEOUT_SECONDS") or "").strip()
         if raw_env:
             try:
@@ -299,9 +309,9 @@ class EZToolRunner:
                 return env_val if env_val > 0 else None
             except ValueError:
                 pass
-        if timeout is not None and timeout <= 0:
-            return None
-        return timeout
+        if timeout is not None:
+            return None if timeout <= 0 else timeout
+        return 21600
 
     def _execute_subprocess(
         self,
@@ -1436,6 +1446,8 @@ class EZToolRunner:
         (e.g. RegRipperRunner) NEVER see missing or partially written hive files.
         """
         with _acquire_clean_hives_lock(self.case_id, self.case_dir):
+            if self._rla_done and staged_registry_dir is None:
+                return True
             active_roots = self._collect_staged_hive_roots(staged_registry_dir=staged_registry_dir)
             if not active_roots:
                 self._log(f"[rla] No staged registry hives found under '{self.staging_dir}'. Skipping.")
@@ -1573,6 +1585,8 @@ class EZToolRunner:
 
             cleaned_files = [p for p in self.clean_hives_dir.rglob("*") if p.is_file()]
             self._log(f"[rla] Cleaned hives count in '{self.clean_hives_dir}': {len(cleaned_files)}")
+            if len(cleaned_files) > 0:
+                self._rla_done = True
             return len(cleaned_files) > 0
 
     def run_rla(self, staged_registry_dir: Optional[Path] = None) -> bool:
@@ -3197,7 +3211,7 @@ class EZToolRunner:
                     proc_hs = self._execute_subprocess(
                         f"Hindsight:{profile_label}",
                         cmd,
-                        timeout=None,
+                        timeout=3600,
                         cwd=self.hindsight_out_dir,
                         extra_env=extra_env,
                         log_to_db=False,
@@ -3215,7 +3229,7 @@ class EZToolRunner:
                         proc_hs = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd,
-                            timeout=None,
+                            timeout=3600,
                             cwd=self.hindsight_out_dir,
                             extra_env=extra_env,
                             log_to_db=False,
@@ -3248,7 +3262,7 @@ class EZToolRunner:
                         proc_hs = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd_nocache,
-                            timeout=None,
+                            timeout=3600,
                             cwd=self.hindsight_out_dir,
                             extra_env=extra_env,
                             log_to_db=False,
@@ -3278,7 +3292,7 @@ class EZToolRunner:
                         proc_sq = self._execute_subprocess(
                             f"Hindsight:{profile_label}",
                             cmd_sqlite,
-                            timeout=None,
+                            timeout=3600,
                             cwd=self.hindsight_out_dir,
                             extra_env=extra_env,
                             log_to_db=False,

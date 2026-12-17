@@ -8,6 +8,7 @@ import sys
 faulthandler.enable(file=sys.stderr, all_threads=True)
 
 import ctypes
+import hashlib
 import html
 import inspect
 import json
@@ -21,6 +22,7 @@ import time
 import urllib.parse
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
@@ -71,6 +73,8 @@ from backend.db.engine import (
     get_distinct_column_values,
     scan_keywords_for_case,
 )
+from backend.db import query_cache
+from backend.db.schema import clean_legacy_synthetic_mft as _schema_clean_legacy_synthetic_mft
 FileEnrichmentEngine = None  # type: ignore[assignment]
 ChromiumParser = None  # type: ignore[assignment]
 ProcessingPipeline = None  # type: ignore[assignment]
@@ -243,7 +247,7 @@ _active_http_requests = 0
 _pre_http_open_db_keys: set[str] = set()
 _pre_http_snapshot_taken = False
 _idle_release_timer: Optional[threading.Timer] = None
-_IDLE_DB_RELEASE_DELAY_SEC = 1.5
+_IDLE_DB_RELEASE_DELAY_SEC = float(os.environ.get("WFT_IDLE_DB_RELEASE_SEC", "900"))
 
 
 def _release_transient_http_db_connections() -> None:
@@ -280,6 +284,8 @@ def _release_transient_http_db_connections() -> None:
         for db_key, case_lock in lock_pairs:
             if case_lock is None:
                 continue
+            if DuckDBManager.active_reader_count(db_key) > 0:
+                continue
             with _http_req_lock:
                 if _active_http_requests > 0:
                     return
@@ -287,6 +293,8 @@ def _release_transient_http_db_connections() -> None:
             if not acquired:
                 continue
             try:
+                if DuckDBManager.active_reader_count(db_key) > 0:
+                    continue
                 with DuckDBManager._instance_lock:
                     if db_key in _pre_http_open_db_keys or db_key in running_db_keys:
                         continue
@@ -546,16 +554,11 @@ def _validate_existing_table_or_raise(case_id: str, raw_table_name: Optional[str
     t_str = str(raw_table_name or "")
     if not t_str or not re.fullmatch(r"[A-Za-z0-9_]+", t_str):
         raise HTTPException(status_code=400, detail="Invalid table name")
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tbl_map = {
-            str(r[0]).lower(): str(r[0])
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-            if r and r[0]
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tmap = query_cache.get_table_types_map(case_id, cursor, bypass=bypass)
+    tbl_map = {k.lower(): k for k in tmap.keys()}
     actual_tbl = tbl_map.get(t_str.lower())
     if not actual_tbl:
         raise HTTPException(status_code=404, detail="Table not found")
@@ -965,6 +968,16 @@ def sanitize_case_id(name: str) -> str:
     return slug or f"case_{int(datetime.now().timestamp())}"
 
 
+def _require_case_db(case_id: str) -> Path:
+    db_path = get_case_db_path(case_id)
+    if not db_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Case '{case_id}' database does not exist at {db_path}.",
+        )
+    return db_path
+
+
 def ensure_case_exists(
     case_id: str,
     auto_create: bool = False,
@@ -1236,6 +1249,7 @@ def delete_case(case_id: str) -> Dict[str, Any]:
     # 1. Mark case deleted immediately so background worker threads cannot resurrect case.duckdb or processing.log
     try:
         DuckDBManager.mark_case_deleted(clean_cid)
+        query_cache.invalidate(clean_cid)
     except Exception as ex:
         print(f"[delete_case] Warning marking/closing DuckDB connection for {clean_cid}: {ex}")
 
@@ -1703,6 +1717,10 @@ def process_case(
                 pass
             with _running_cases_lock:
                 _running_cases.discard(case_id)
+            try:
+                query_cache.invalidate(case_id)
+            except Exception:
+                pass
 
 
 def _fmt_log_timestamp_display(value):
@@ -1753,22 +1771,32 @@ def get_case_status(case_id: str) -> Dict[str, Any]:
     is_running = case_id in _running_cases or status_info.get("status") == "RUNNING"
 
     logs_list = []
+    logs_total = 0
     case_meta: Dict[str, Any] = {}
     if db_path.exists():
-        case_lk = DuckDBManager.get_lock(case_id)
-        acquired = case_lk.acquire(timeout=0.25 if is_running else 5.0)
-        if acquired:
-            try:
-                conn = DuckDBManager.get_connection(case_id, read_only=True)
-                cursor = conn.cursor()
+        try:
+            with DuckDBManager.read_cursor(case_id) as cursor:
                 raw_logs = cursor.execute(
                     """
                     SELECT log_id, timestamp_utc, module_name, command_executed,
                            exit_code, rows_ingested, duration_ms, status, error_message
-                    FROM processing_logs
+                    FROM (
+                        SELECT log_id, timestamp_utc, module_name, command_executed,
+                               exit_code, rows_ingested, duration_ms, status, error_message
+                        FROM processing_logs
+                        ORDER BY log_id DESC
+                        LIMIT 500
+                    ) sub
                     ORDER BY log_id ASC;
                     """
                 ).fetchall()
+                if len(raw_logs) < 500:
+                    logs_total = len(raw_logs)
+                else:
+                    try:
+                        logs_total = int(cursor.execute("SELECT COUNT(*) FROM processing_logs;").fetchone()[0] or len(raw_logs))
+                    except Exception:
+                        logs_total = len(raw_logs)
                 log_cols = [
                     "log_id",
                     "timestamp_utc",
@@ -1788,11 +1816,9 @@ def get_case_status(case_id: str) -> Dict[str, Any]:
                             case_meta[str(mk)] = str(mv)
                 except Exception:
                     pass
-            except Exception as ex:
-                if not is_running:
-                    print(f"[API] Error reading processing_logs for {case_id}: {ex}")
-            finally:
-                case_lk.release()
+        except Exception as ex:
+            if not is_running:
+                print(f"[API] Error reading processing_logs for {case_id}: {ex}")
 
     return {
         "case_id": case_id,
@@ -1806,20 +1832,16 @@ def get_case_status(case_id: str) -> Dict[str, Any]:
         "end_time": status_info.get("end_time"),
         "logs": logs_list,
         "total_logs": len(logs_list),
+        "logs_total": logs_total,
     }
 
 
 @app.get("/api/cases/{case_id}/logs", summary="Get structured processing logs for a case")
 def get_case_logs(case_id: str, limit: int = Query(5000, ge=1, le=50000), offset: int = Query(0, ge=0)) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "processing_logs" not in tables:
             return {"case_id": case_id, "logs": [], "rows": [], "total_logs": 0, "total_count": 0}
         total = int(cursor.execute("SELECT COUNT(*) FROM processing_logs;").fetchone()[0] or 0)
@@ -1931,23 +1953,17 @@ def _restore_missing_core_registry_entries(
     can_write: bool = True,
 ) -> duckdb.DuckDBPyConnection:
     """Ensure os_evtx (raw_evtx) and registry_recmd (raw_recmd) exist in artifact_registry when populated."""
-    if "artifact_registry" not in tables_set:
+    if not can_write or "artifact_registry" not in tables_set:
         return cursor
     now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
     upgraded = False
     if "raw_evtx" in tables_set:
-        evtx_cnt = int(cursor.execute("SELECT COUNT(*) FROM raw_evtx;").fetchone()[0] or 0)
-        if evtx_cnt > 0:
-            existing_evtx = cursor.execute(
-                "SELECT row_count, category, table_name FROM artifact_registry WHERE artifact_id = 'os_evtx' LIMIT 1;"
-            ).fetchone()
-            needs_evtx_write = (
-                not existing_evtx
-                or int(existing_evtx[0] or 0) != evtx_cnt
-                or existing_evtx[1] != "EVENT LOGS"
-                or existing_evtx[2] != "raw_evtx"
-            )
-            if needs_evtx_write and can_write:
+        existing_evtx = cursor.execute(
+            "SELECT row_count, category, table_name FROM artifact_registry WHERE artifact_id = 'os_evtx' LIMIT 1;"
+        ).fetchone()
+        if not existing_evtx or existing_evtx[1] != "EVENT LOGS" or existing_evtx[2] != "raw_evtx" or int(existing_evtx[0] or 0) <= 0:
+            evtx_cnt = int(cursor.execute("SELECT COUNT(*) FROM raw_evtx;").fetchone()[0] or 0)
+            if evtx_cnt > 0:
                 if case_id and not upgraded:
                     cursor = DuckDBManager.get_connection(case_id, read_only=False).cursor()
                     upgraded = True
@@ -1966,13 +1982,12 @@ def _restore_missing_core_registry_entries(
                     [evtx_cnt, now_ts, now_ts],
                 )
     if "raw_recmd" in tables_set:
-        recmd_cnt = int(cursor.execute("SELECT COUNT(*) FROM raw_recmd;").fetchone()[0] or 0)
-        if recmd_cnt > 0:
-            existing_recmd = cursor.execute(
-                "SELECT artifact_id, row_count FROM artifact_registry WHERE table_name = 'raw_recmd' LIMIT 1;"
-            ).fetchone()
-            needs_recmd_write = (not existing_recmd) or (int(existing_recmd[1] or 0) != recmd_cnt)
-            if needs_recmd_write and can_write:
+        existing_recmd = cursor.execute(
+            "SELECT artifact_id, row_count FROM artifact_registry WHERE table_name = 'raw_recmd' LIMIT 1;"
+        ).fetchone()
+        if not existing_recmd or int(existing_recmd[1] or 0) <= 0:
+            recmd_cnt = int(cursor.execute("SELECT COUNT(*) FROM raw_recmd;").fetchone()[0] or 0)
+            if recmd_cnt > 0:
                 if case_id and not upgraded:
                     cursor = DuckDBManager.get_connection(case_id, read_only=False).cursor()
                     upgraded = True
@@ -2065,48 +2080,28 @@ def get_artifact_registry(
     hide_empty: bool = False,
     force_sync: bool = False,
 ) -> Dict[str, Any]:
+    _require_case_db(case_id)
     status_info = get_job_status(case_id)
-    pipeline_running = status_info.get("status") == "RUNNING"
+    pipeline_running = case_id in _running_cases or status_info.get("status") == "RUNNING"
 
-    with DuckDBManager.get_lock(case_id):
-        was_rw = DuckDBManager.has_rw_connection(case_id)
-        if force_sync and not pipeline_running:
+    if force_sync and not pipeline_running:
+        with DuckDBManager.get_lock(case_id):
             conn = ensure_case_exists(case_id, auto_create=False, read_only=False)
-            cursor = conn.cursor()
             try:
                 from backend.db.schema import sync_artifact_registry_counts
                 sync_artifact_registry_counts(conn, case_id=case_id)
+                tset = {
+                    r[0]
+                    for r in conn.cursor().execute(
+                        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
+                    ).fetchall()
+                }
+                _restore_missing_core_registry_entries(conn.cursor(), tset, case_id=case_id, can_write=True)
             except Exception as sync_ex:
                 print(f"[API] Warning synchronizing artifact registry: {sync_ex}")
-        else:
-            conn = ensure_case_exists(case_id, auto_create=False)
-            cursor = conn.cursor()
-            try:
-                reg_count = cursor.execute("SELECT COUNT(*) FROM artifact_registry;").fetchone()[0]
-                if reg_count == 0 and not pipeline_running:
-                    conn = DuckDBManager.get_connection(case_id, read_only=False)
-                    cursor = conn.cursor()
-                    from backend.db.schema import sync_artifact_registry_counts
-                    sync_artifact_registry_counts(conn, case_id=case_id)
-            except Exception as sync_ex:
-                print(f"[API] Notice checking artifact registry: {sync_ex}")
+            query_cache.invalidate(case_id)
 
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
-        try:
-            cursor = _restore_missing_core_registry_entries(
-                cursor,
-                tables_set,
-                case_id=case_id,
-                can_write=not pipeline_running,
-            )
-        except Exception as restore_ex:
-            print(f"[API] Notice restoring core registry entries: {restore_ex}")
-
+    def _compute_registry() -> Dict[str, Any]:
         query = """
             SELECT artifact_id, category, display_name, table_name,
                    source_tool, row_count, last_updated
@@ -2114,91 +2109,122 @@ def get_artifact_registry(
             WHERE row_count > 0
             ORDER BY category ASC, display_name ASC;
         """
+        needs_initial_sync = False
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=pipeline_running).keys())
+            if "artifact_registry" not in tables_set:
+                needs_initial_sync = not pipeline_running
+                raw_artifacts = []
+            else:
+                try:
+                    raw_artifacts = cursor.execute(query).fetchall()
+                    if not raw_artifacts and not pipeline_running:
+                        reg_count = int(cursor.execute("SELECT COUNT(*) FROM artifact_registry;").fetchone()[0] or 0)
+                        if reg_count == 0:
+                            needs_initial_sync = True
+                except Exception:
+                    needs_initial_sync = not pipeline_running
+                    raw_artifacts = []
 
-        try:
-            raw_artifacts = cursor.execute(query).fetchall()
-        except Exception:
-            init_case_db(case_id)
-            cursor = DuckDBManager.get_connection(case_id, read_only=False).cursor()
-            raw_artifacts = cursor.execute(query).fetchall()
+        if needs_initial_sync:
+            with DuckDBManager.get_lock(case_id):
+                init_case_db(case_id)
+                conn = DuckDBManager.get_connection(case_id, read_only=False)
+                try:
+                    from backend.db.schema import sync_artifact_registry_counts
+                    sync_artifact_registry_counts(conn, case_id=case_id)
+                except Exception as sync_ex:
+                    print(f"[API] Notice syncing empty artifact registry: {sync_ex}")
+                query_cache.invalidate(case_id)
+            with DuckDBManager.read_cursor(case_id) as cursor:
+                tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=True).keys())
+                raw_artifacts = cursor.execute(query).fetchall() if "artifact_registry" in tables_set else []
+                tl_row = cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone() if "master_timeline" in tables_set else (0,)
+                timeline_total = int(tl_row[0] or 0) if tl_row else 0
+                ent_row = cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone() if "entity_connections" in tables_set else (0,)
+                connections_total = int(ent_row[0] or 0) if ent_row else 0
+        else:
+            with DuckDBManager.read_cursor(case_id) as cursor:
+                tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=pipeline_running).keys())
+                tl_row = cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone() if "master_timeline" in tables_set else (0,)
+                timeline_total = int(tl_row[0] or 0) if tl_row else 0
+                ent_row = cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone() if "entity_connections" in tables_set else (0,)
+                connections_total = int(ent_row[0] or 0) if ent_row else 0
 
-        tl_row = cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone() if "master_timeline" in tables_set else (0,)
-        timeline_total = int(tl_row[0] or 0) if tl_row else 0
-        ent_row = cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone() if "entity_connections" in tables_set else (0,)
-        connections_total = int(ent_row[0] or 0) if ent_row else 0
-        if not was_rw and not pipeline_running and DuckDBManager.has_rw_connection(case_id):
-            try:
-                cursor.execute("CHECKPOINT;")
-            except Exception:
-                pass
-            DuckDBManager.close_connection(case_id)
+        reg_cols = [
+            "artifact_id",
+            "category",
+            "display_name",
+            "table_name",
+            "source_tool",
+            "row_count",
+            "last_updated",
+        ]
+        raw_artifacts_data = serialize_rows(reg_cols, raw_artifacts)
+        artifacts_data = _filter_visible_registry_items(raw_artifacts_data)
+        is_subview_dup = _build_subview_dedup_predicate(artifacts_data)
 
-    reg_cols = [
-        "artifact_id",
-        "category",
-        "display_name",
-        "table_name",
-        "source_tool",
-        "row_count",
-        "last_updated",
-    ]
-    raw_artifacts_data = serialize_rows(reg_cols, raw_artifacts)
-    artifacts_data = _filter_visible_registry_items(raw_artifacts_data)
-    is_subview_dup = _build_subview_dedup_predicate(artifacts_data)
+        grouped_cats: Dict[str, List[Dict[str, Any]]] = {}
+        for art in artifacts_data:
+            cat = _normalize_canonical_category(art.get("category", "OPERATING SYSTEM"))
+            art["category"] = cat
+            if cat not in grouped_cats:
+                grouped_cats[cat] = []
+            grouped_cats[cat].append(art)
 
-    grouped_cats: Dict[str, List[Dict[str, Any]]] = {}
-    for art in artifacts_data:
-        cat = _normalize_canonical_category(art.get("category", "OPERATING SYSTEM"))
-        art["category"] = cat
-        if cat not in grouped_cats:
-            grouped_cats[cat] = []
-        grouped_cats[cat].append(art)
+        category_tree = []
+        for cat_name in CANONICAL_CATEGORIES:
+            cat_arts = grouped_cats.pop(cat_name, [])
+            cat_arts = [a for a in cat_arts if a.get("row_count", 0) > 0]
+            cat_total = sum(int(a["row_count"]) for a in cat_arts if not is_subview_dup(str(a["table_name"])))
+            if cat_total == 0 and cat_arts:
+                cat_total = sum(int(a["row_count"]) for a in cat_arts)
+            if cat_total > 0 and len(cat_arts) > 0:
+                category_tree.append({
+                    "category": cat_name,
+                    "total_category_rows": cat_total,
+                    "artifacts": cat_arts,
+                })
 
-    category_tree = []
-    for cat_name in CANONICAL_CATEGORIES:
-        cat_arts = grouped_cats.pop(cat_name, [])
-        cat_arts = [a for a in cat_arts if a.get("row_count", 0) > 0]
-        cat_total = sum(int(a["row_count"]) for a in cat_arts if not is_subview_dup(str(a["table_name"])))
-        if cat_total == 0 and cat_arts:
-            cat_total = sum(int(a["row_count"]) for a in cat_arts)
-        if cat_total > 0 and len(cat_arts) > 0:
-            category_tree.append({
-                "category": cat_name,
-                "total_category_rows": cat_total,
-                "artifacts": cat_arts,
-            })
+        for cat_name, cat_arts in sorted(grouped_cats.items()):
+            cat_arts = [a for a in cat_arts if a.get("row_count", 0) > 0]
+            cat_total = sum(int(a["row_count"]) for a in cat_arts if not is_subview_dup(str(a["table_name"])))
+            if cat_total == 0 and cat_arts:
+                cat_total = sum(int(a["row_count"]) for a in cat_arts)
+            if cat_total > 0 and len(cat_arts) > 0:
+                category_tree.append({
+                    "category": cat_name,
+                    "total_category_rows": cat_total,
+                    "artifacts": cat_arts,
+                })
 
-    for cat_name, cat_arts in sorted(grouped_cats.items()):
-        cat_arts = [a for a in cat_arts if a.get("row_count", 0) > 0]
-        cat_total = sum(int(a["row_count"]) for a in cat_arts if not is_subview_dup(str(a["table_name"])))
-        if cat_total == 0 and cat_arts:
-            cat_total = sum(int(a["row_count"]) for a in cat_arts)
-        if cat_total > 0 and len(cat_arts) > 0:
-            category_tree.append({
-                "category": cat_name,
-                "total_category_rows": cat_total,
-                "artifacts": cat_arts,
-            })
+        all_evidence_total = sum(
+            int(a["row_count"]) for a in artifacts_data if not is_subview_dup(str(a["table_name"]))
+        )
 
-    all_evidence_total = sum(
-        int(a["row_count"]) for a in artifacts_data if not is_subview_dup(str(a["table_name"]))
+        return {
+            "case_id": case_id,
+            "all_evidence_total": all_evidence_total,
+            "all_evidence": {
+                "display_name": "ALL EVIDENCE",
+                "total_count": all_evidence_total,
+            },
+            "categories": category_tree,
+            "grouped": {c["category"]: c["artifacts"] for c in category_tree},
+            "artifacts": artifacts_data,
+            "total_artifact_categories": len(category_tree),
+            "total_artifact_tables": len(artifacts_data),
+            "timeline_total": timeline_total,
+            "connections_total": connections_total,
+        }
+
+    return query_cache.cached(
+        case_id,
+        f"registry:hide_empty={bool(hide_empty)}",
+        _compute_registry,
+        persist=False,
+        bypass=pipeline_running,
     )
-
-    return {
-        "case_id": case_id,
-        "all_evidence_total": all_evidence_total,
-        "all_evidence": {
-            "display_name": "ALL EVIDENCE",
-            "total_count": all_evidence_total,
-        },
-        "categories": category_tree,
-        "grouped": {c["category"]: c["artifacts"] for c in category_tree},
-        "artifacts": artifacts_data,
-        "total_artifact_categories": len(category_tree),
-        "total_artifact_tables": len(artifacts_data),
-        "timeline_total": timeline_total,
-        "connections_total": connections_total,
-    }
 
 
 def _parse_bool_flag(val: Any, default: bool = False) -> bool:
@@ -2527,360 +2553,523 @@ def _extract_case_metadata_dict(
 
 @app.get("/api/cases/{case_id}/dashboard", summary="WFT Places to Start Case Dashboard")
 def get_case_dashboard(case_id: str) -> Dict[str, Any]:
-    case_dir = get_case_dir(case_id, create_if_missing=False)
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
+    _require_case_db(case_id)
+    pipeline_running = case_id in _running_cases or get_job_status(case_id).get("status") == "RUNNING"
 
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
-        try:
-            _restore_missing_core_registry_entries(cursor, tables_set)
-        except Exception:
-            pass
+    def _compute_dashboard() -> Dict[str, Any]:
+        case_dir = get_case_dir(case_id, create_if_missing=False)
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=pipeline_running).keys())
 
-        raw_reg = (
-            cursor.execute(
-                """
-                SELECT artifact_id, category, display_name, table_name, source_tool, row_count, last_updated
-                FROM artifact_registry
-                WHERE row_count > 0
-                ORDER BY row_count DESC;
-                """
-            ).fetchall()
-            if "artifact_registry" in tables_set
-            else []
-        )
-        reg_cols = ["artifact_id", "category", "display_name", "table_name", "source_tool", "row_count", "last_updated"]
-        visible_arts = _filter_visible_registry_items(serialize_rows(reg_cols, raw_reg))
-        is_subview_dup = _build_subview_dedup_predicate(visible_arts)
-
-        category_counts: Dict[str, int] = {}
-        total_artifact_rows = 0
-        top_artifacts: List[Dict[str, Any]] = []
-
-        for art in sorted(visible_arts, key=lambda x: int(x.get("row_count") or 0), reverse=True):
-            cat = str(art.get("category") or "OPERATING SYSTEM")
-            dname = str(art.get("display_name") or "")
-            tname = str(art.get("table_name") or "")
-            cnt = int(art.get("row_count") or 0)
-            if not is_subview_dup(tname):
-                total_artifact_rows += cnt
-                category_counts[cat] = category_counts.get(cat, 0) + cnt
-            if len(top_artifacts) < 8 and not is_subview_dup(tname):
-                top_artifacts.append({"category": cat, "display_name": dname, "table_name": tname, "row_count": cnt})
-
-        categories_list = [
-            {
-                "category": cat,
-                "count": cnt,
-                "percentage": round((cnt / total_artifact_rows * 100), 1) if total_artifact_rows > 0 else 0,
-            }
-            for cat, cnt in sorted(category_counts.items(), key=lambda x: x[1], reverse=True)
-        ]
-
-        timeline_total = 0
-        min_timestamp_utc: Optional[str] = None
-        max_timestamp_utc: Optional[str] = None
-        if "master_timeline" in tables_set:
-            timeline_total = int(cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone()[0] or 0)
-            bounds = cursor.execute(
-                """
-                SELECT MIN(timestamp_utc), MAX(timestamp_utc)
-                FROM master_timeline
-                WHERE timestamp_utc IS NOT NULL
-                  AND timestamp_utc > '1970-01-02'::TIMESTAMP
-                  AND timestamp_utc < '2099-01-01'::TIMESTAMP;
-                """
-            ).fetchone()
-            if bounds:
-                min_timestamp_utc = serialize_db_value(bounds[0])
-                max_timestamp_utc = serialize_db_value(bounds[1])
-
-        connections_total = (
-            int(cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone()[0] or 0)
-            if "entity_connections" in tables_set
-            else 0
-        )
-
-        top_users: List[Dict[str, Any]] = []
-        top_domains: List[Dict[str, Any]] = []
-        top_executables: List[Dict[str, Any]] = []
-        if "entity_connections" in tables_set:
-            top_users = [
-                {"value": r[0], "count": int(r[1] or 0)}
-                for r in cursor.execute(
+            raw_reg = (
+                cursor.execute(
                     """
-                    SELECT entity_value, COUNT(*) as cnt
-                    FROM entity_connections
-                    WHERE entity_type IN ('USER_ACCOUNT', 'IDENTIFIER')
-                    GROUP BY entity_value
-                    ORDER BY cnt DESC
-                    LIMIT 5;
+                    SELECT artifact_id, category, display_name, table_name, source_tool, row_count, last_updated
+                    FROM artifact_registry
+                    WHERE row_count > 0
+                    ORDER BY row_count DESC;
                     """
                 ).fetchall()
-            ]
-            top_domains = [
-                {"value": r[0], "count": int(r[1] or 0)}
-                for r in cursor.execute(
-                    """
-                    SELECT entity_value, COUNT(*) as cnt
-                    FROM entity_connections
-                    WHERE entity_type IN ('DOMAIN', 'URL')
-                    GROUP BY entity_value
-                    ORDER BY cnt DESC
-                    LIMIT 5;
-                    """
-                ).fetchall()
-            ]
-            top_executables = [
-                {"value": r[0], "count": int(r[1] or 0)}
-                for r in cursor.execute(
-                    """
-                    SELECT entity_value, COUNT(*) as cnt
-                    FROM entity_connections
-                    WHERE entity_type = 'EXECUTABLE'
-                    GROUP BY entity_value
-                    ORDER BY cnt DESC
-                    LIMIT 5;
-                    """
-                ).fetchall()
+                if "artifact_registry" in tables_set
+                else []
+            )
+            reg_cols = ["artifact_id", "category", "display_name", "table_name", "source_tool", "row_count", "last_updated"]
+            visible_arts = _filter_visible_registry_items(serialize_rows(reg_cols, raw_reg))
+            is_subview_dup = _build_subview_dedup_predicate(visible_arts)
+
+            category_counts: Dict[str, int] = {}
+            total_artifact_rows = 0
+            top_artifacts: List[Dict[str, Any]] = []
+
+            for art in sorted(visible_arts, key=lambda x: int(x.get("row_count") or 0), reverse=True):
+                cat = str(art.get("category") or "OPERATING SYSTEM")
+                dname = str(art.get("display_name") or "")
+                tname = str(art.get("table_name") or "")
+                cnt = int(art.get("row_count") or 0)
+                if not is_subview_dup(tname):
+                    total_artifact_rows += cnt
+                    category_counts[cat] = category_counts.get(cat, 0) + cnt
+                if len(top_artifacts) < 8 and not is_subview_dup(tname):
+                    top_artifacts.append({"category": cat, "display_name": dname, "table_name": tname, "row_count": cnt})
+
+            categories_list = [
+                {
+                    "category": cat,
+                    "count": cnt,
+                    "percentage": round((cnt / total_artifact_rows * 100), 1) if total_artifact_rows > 0 else 0,
+                }
+                for cat, cnt in sorted(category_counts.items(), key=lambda x: x[1], reverse=True)
             ]
 
-        yara_hits: List[Dict[str, Any]] = []
-        yara_total_cnt = 0
-        if "artifact_yara_hits" in tables_set:
-            yara_total_cnt = int(cursor.execute("SELECT COUNT(*) FROM artifact_yara_hits;").fetchone()[0] or 0)
-            hits_raw = cursor.execute(
-                """
-                SELECT rule_name, file_name, file_path, COUNT(*) AS matched_strings_count, MAX(scanned_at)
-                FROM artifact_yara_hits
-                GROUP BY rule_name, file_name, file_path
-                ORDER BY matched_strings_count DESC
-                LIMIT 10;
-                """
-            ).fetchall()
-            for r in hits_raw:
-                yara_hits.append({
-                    "rule_name": r[0],
-                    "file_name": r[1],
-                    "file_path": r[2],
-                    "match_count": int(r[3] or 0),
-                    "scanned_at": str(r[4]) if r[4] is not None else "",
-                })
-
-        stinger_total_cnt = (
-            int(cursor.execute("SELECT COUNT(*) FROM artifact_stinger_hits;").fetchone()[0] or 0)
-            if "artifact_stinger_hits" in tables_set
-            else 0
-        )
-
-        bookmarks_list: List[Dict[str, Any]] = []
-        bookmarks_total_cnt = 0
-        if "bookmarks" in tables_set:
-            bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
-            if "source_table" in bm_cols:
-                bookmarks_total_cnt = int(cursor.execute("SELECT COUNT(*) FROM bookmarks;").fetchone()[0] or 0)
-                b_raw = cursor.execute(
+            timeline_total = 0
+            min_timestamp_utc: Optional[str] = None
+            max_timestamp_utc: Optional[str] = None
+            if "master_timeline" in tables_set:
+                timeline_total = int(cursor.execute("SELECT COUNT(*) FROM master_timeline;").fetchone()[0] or 0)
+                bounds = cursor.execute(
                     """
-                    SELECT bookmark_id, source_table, source_row_id, tag_name, examiner_notes, created_at
-                    FROM bookmarks
-                    ORDER BY created_at DESC
+                    SELECT MIN(timestamp_utc), MAX(timestamp_utc)
+                    FROM master_timeline
+                    WHERE timestamp_utc IS NOT NULL
+                      AND timestamp_utc > '1970-01-02'::TIMESTAMP
+                      AND timestamp_utc < '2099-01-01'::TIMESTAMP;
+                    """
+                ).fetchone()
+                if bounds:
+                    min_timestamp_utc = serialize_db_value(bounds[0])
+                    max_timestamp_utc = serialize_db_value(bounds[1])
+
+            connections_total = (
+                int(cursor.execute("SELECT COUNT(*) FROM entity_connections;").fetchone()[0] or 0)
+                if "entity_connections" in tables_set
+                else 0
+            )
+
+            top_users: List[Dict[str, Any]] = []
+            top_domains: List[Dict[str, Any]] = []
+            top_executables: List[Dict[str, Any]] = []
+            if "entity_connections" in tables_set:
+                top_users = [
+                    {"value": r[0], "count": int(r[1] or 0)}
+                    for r in cursor.execute(
+                        """
+                        SELECT entity_value, COUNT(*) as cnt
+                        FROM entity_connections
+                        WHERE entity_type IN ('USER_ACCOUNT', 'IDENTIFIER')
+                        GROUP BY entity_value
+                        ORDER BY cnt DESC
+                        LIMIT 5;
+                        """
+                    ).fetchall()
+                ]
+                top_domains = [
+                    {"value": r[0], "count": int(r[1] or 0)}
+                    for r in cursor.execute(
+                        """
+                        SELECT entity_value, COUNT(*) as cnt
+                        FROM entity_connections
+                        WHERE entity_type IN ('DOMAIN', 'URL')
+                        GROUP BY entity_value
+                        ORDER BY cnt DESC
+                        LIMIT 5;
+                        """
+                    ).fetchall()
+                ]
+                top_executables = [
+                    {"value": r[0], "count": int(r[1] or 0)}
+                    for r in cursor.execute(
+                        """
+                        SELECT entity_value, COUNT(*) as cnt
+                        FROM entity_connections
+                        WHERE entity_type = 'EXECUTABLE'
+                        GROUP BY entity_value
+                        ORDER BY cnt DESC
+                        LIMIT 5;
+                        """
+                    ).fetchall()
+                ]
+
+            yara_hits: List[Dict[str, Any]] = []
+            yara_total_cnt = 0
+            if "artifact_yara_hits" in tables_set:
+                yara_total_cnt = int(cursor.execute("SELECT COUNT(*) FROM artifact_yara_hits;").fetchone()[0] or 0)
+                hits_raw = cursor.execute(
+                    """
+                    SELECT rule_name, file_name, file_path, COUNT(*) AS matched_strings_count, MAX(scanned_at)
+                    FROM artifact_yara_hits
+                    GROUP BY rule_name, file_name, file_path
+                    ORDER BY matched_strings_count DESC
                     LIMIT 10;
                     """
                 ).fetchall()
-                for r in b_raw:
-                    bookmarks_list.append({
-                        "bookmark_id": r[0],
-                        "source_table": r[1],
-                        "source_row_id": r[2],
-                        "tag_name": r[3],
-                        "examiner_notes": r[4],
-                        "created_at": str(r[5]) if r[5] is not None else "",
+                for r in hits_raw:
+                    yara_hits.append({
+                        "rule_name": r[0],
+                        "file_name": r[1],
+                        "file_path": r[2],
+                        "match_count": int(r[3] or 0),
+                        "scanned_at": str(r[4]) if r[4] is not None else "",
                     })
 
-        case_metadata = _extract_case_metadata_dict(case_id, case_dir, cursor, tables_set)
-        os_info = _extract_os_info_waterfall(cursor, tables_set)
-
-        partitions: List[Dict[str, Any]] = []
-        if "vfs_partitions" in tables_set:
-            try:
-                vp_cols = {r[1] for r in cursor.execute("PRAGMA table_info('vfs_partitions');").fetchall()}
-                p_idx_expr = _sql_coalesce_present_cols(vp_cols, ["part_index", "partition_index"], "0")
-                lbl_expr = _sql_coalesce_present_cols(vp_cols, ["label", "volume_label", "description"], "''", nullif_empty=True)
-                fs_expr = _sql_coalesce_present_cols(vp_cols, ["fs_type", "filesystem"], "'UNKNOWN'", nullif_empty=True)
-                off_expr = _sql_coalesce_present_cols(vp_cols, ["offset_bytes", "start_offset", "start_offset_bytes"], "0")
-                sz_expr = _sql_coalesce_present_cols(vp_cols, ["size_bytes", "length_bytes"], "0")
-                ser_expr = _sql_coalesce_present_cols(vp_cols, ["volume_serial", "serial_number"], "''")
-                boot_expr = _sql_coalesce_present_cols(vp_cols, ["is_boot", "is_bootable"], "FALSE")
-                for pr in cursor.execute(
-                    f"SELECT {p_idx_expr}, {lbl_expr}, {fs_expr}, {off_expr}, {sz_expr}, {ser_expr}, {boot_expr} FROM vfs_partitions ORDER BY 1 ASC;"
-                ).fetchall():
-                    partitions.append({
-                        "part_index": int(pr[0] or 0),
-                        "label": str(pr[1] or ""),
-                        "fs_type": str(pr[2] or "UNKNOWN"),
-                        "offset_bytes": int(pr[3] or 0),
-                        "size_bytes": int(pr[4] or 0),
-                        "volume_serial": str(pr[5] or ""),
-                        "is_boot": bool(pr[6]),
-                    })
-            except Exception:
-                partitions = []
-
-        shadow_copies: List[Dict[str, Any]] = []
-        if "vfs_shadow_copies" in tables_set:
-            try:
-                vs_cols = {r[1] for r in cursor.execute("PRAGMA table_info('vfs_shadow_copies');").fetchall()}
-                vi_expr = _sql_coalesce_present_cols(vs_cols, ["vss_index", "store_index"], "0")
-                pi_expr = _sql_coalesce_present_cols(vs_cols, ["part_index", "partition_index"], "0")
-                sid_expr = _sql_coalesce_present_cols(vs_cols, ["store_id", "vss_id", "shadow_copy_guid"], "''")
-                ct_expr = _sql_coalesce_present_cols(vs_cols, ["creation_time", "creation_time_utc"], "NULL", cast_as="VARCHAR")
-                vsz_expr = _sql_coalesce_present_cols(vs_cols, ["size_bytes", "shadow_copy_size", "store_size_bytes"], "0")
-                sp_expr = _sql_coalesce_present_cols(vs_cols, ["staged_prefix"], "''")
-                fst_expr = _sql_coalesce_present_cols(vs_cols, ["files_staged"], "0")
-                st_expr = _sql_coalesce_present_cols(vs_cols, ["status"], "'DETECTED'")
-                for vr in cursor.execute(
-                    f"SELECT {vi_expr}, {pi_expr}, {sid_expr}, {ct_expr}, {vsz_expr}, {sp_expr}, {fst_expr}, {st_expr} FROM vfs_shadow_copies ORDER BY 1 ASC;"
-                ).fetchall():
-                    shadow_copies.append({
-                        "vss_index": int(vr[0] or 0),
-                        "part_index": int(vr[1] or 0),
-                        "store_id": str(vr[2] or ""),
-                        "creation_time": vr[3],
-                        "size_bytes": int(vr[4] or 0),
-                        "staged_prefix": str(vr[5] or ""),
-                        "files_staged": int(vr[6] or 0),
-                        "status": str(vr[7] or "DETECTED"),
-                    })
-            except Exception:
-                shadow_copies = []
-
-        tool_execution_summary: List[Dict[str, Any]] = []
-        if "processing_logs" in tables_set:
-            try:
-                l_rows = cursor.execute(
-                    """
-                    SELECT module_name, command_executed, exit_code, rows_ingested, duration_ms, status, error_message, timestamp_utc
-                    FROM processing_logs
-                    ORDER BY log_id ASC;
-                    """
-                ).fetchall()
-                for r in l_rows:
-                    mod = str(r[0] or "")
-                    if ":" in mod:
-                        stage, tool_name = mod.split(":", 1)[0].strip(), mod.split(":", 1)[1].strip()
-                    else:
-                        stage, tool_name = "Pipeline", mod
-                    tool_execution_summary.append({
-                        "tool_name": tool_name or mod,
-                        "stage": stage,
-                        "status": str(r[5] or "UNKNOWN"),
-                        "row_count": int(r[3] or 0),
-                        "duration_ms": int(r[4] or 0),
-                        "message": str(r[6]) if r[6] else str(r[1] or ""),
-                        "exit_code": r[2],
-                        "timestamp_utc": serialize_db_value(r[7]),
-                    })
-            except Exception:
-                tool_execution_summary = []
-
-        refined_domains: List[Dict[str, Any]] = []
-        if "view_refined_domains" in tables_set:
-            try:
-                rd_cols = {r[0] for r in cursor.execute("DESCRIBE view_refined_domains;").fetchall()}
-                if {"domain", "total_occurrences"}.issubset(rd_cols):
-                    for d_val, d_cnt in cursor.execute(
-                        "SELECT domain, total_occurrences FROM view_refined_domains ORDER BY total_occurrences DESC LIMIT 10;"
-                    ).fetchall():
-                        refined_domains.append({"domain": d_val, "value": d_val, "count": int(d_cnt or 0)})
-            except Exception:
-                pass
-        if not refined_domains:
-            refined_domains = [{"domain": d["value"], **d} for d in top_domains]
-
-        refined_users: List[Dict[str, Any]] = []
-        if "view_refined_users" in tables_set:
-            try:
-                ru_cols = {r[0] for r in cursor.execute("DESCRIBE view_refined_users;").fetchall()}
-                if {"user_identifier", "total_occurrences"}.issubset(ru_cols):
-                    for u_val, u_cnt in cursor.execute(
-                        "SELECT user_identifier, SUM(total_occurrences) AS cnt FROM view_refined_users GROUP BY user_identifier ORDER BY cnt DESC LIMIT 10;"
-                    ).fetchall():
-                        refined_users.append({"user": u_val, "value": u_val, "count": int(u_cnt or 0)})
-            except Exception:
-                pass
-        if not refined_users:
-            refined_users = [{"user": u["value"], **u} for u in top_users]
-
-        keyword_hits_count = 0
-        if "parsed_keyword_hits" in tables_set:
-            keyword_hits_count = int(cursor.execute("SELECT COUNT(*) FROM parsed_keyword_hits;").fetchone()[0] or 0)
-        elif "case_keywords" in tables_set:
-            keyword_hits_count = int(cursor.execute("SELECT COALESCE(SUM(hit_count), 0) FROM case_keywords;").fetchone()[0] or 0)
-
-        carved_files_count = (
-            int(cursor.execute("SELECT COUNT(*) FROM parsed_carved_files;").fetchone()[0] or 0)
-            if "parsed_carved_files" in tables_set
-            else 0
-        )
-        bulk_extractor_hits_count = 0
-        if "parsed_bulk_extractor_features" in tables_set:
-            bulk_extractor_hits_count = int(
-                cursor.execute("SELECT COUNT(*) FROM parsed_bulk_extractor_features;").fetchone()[0] or 0
-            )
-        elif "parsed_bulk_extractor_histograms" in tables_set:
-            bulk_extractor_hits_count = int(
-                cursor.execute("SELECT COALESCE(SUM(count), 0) FROM parsed_bulk_extractor_histograms;").fetchone()[0] or 0
+            stinger_total_cnt = (
+                int(cursor.execute("SELECT COUNT(*) FROM artifact_stinger_hits;").fetchone()[0] or 0)
+                if "artifact_stinger_hits" in tables_set
+                else 0
             )
 
-        refined_highlights = {
-            "domains": refined_domains,
-            "users": refined_users,
-            "keyword_hits_count": keyword_hits_count,
-            "carved_files_count": carved_files_count,
-            "bulk_extractor_hits_count": bulk_extractor_hits_count,
-            "malware_hits_count": yara_total_cnt + stinger_total_cnt,
-            "bookmarks_count": bookmarks_total_cnt,
+            bookmarks_list: List[Dict[str, Any]] = []
+            bookmarks_total_cnt = 0
+            if "bookmarks" in tables_set:
+                bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
+                if "source_table" in bm_cols:
+                    bookmarks_total_cnt = int(cursor.execute("SELECT COUNT(*) FROM bookmarks;").fetchone()[0] or 0)
+                    b_raw = cursor.execute(
+                        """
+                        SELECT bookmark_id, source_table, source_row_id, tag_name, examiner_notes, created_at
+                        FROM bookmarks
+                        ORDER BY created_at DESC
+                        LIMIT 10;
+                        """
+                    ).fetchall()
+                    for r in b_raw:
+                        bookmarks_list.append({
+                            "bookmark_id": r[0],
+                            "source_table": r[1],
+                            "source_row_id": r[2],
+                            "tag_name": r[3],
+                            "examiner_notes": r[4],
+                            "created_at": str(r[5]) if r[5] is not None else "",
+                        })
+
+            case_metadata = _extract_case_metadata_dict(case_id, case_dir, cursor, tables_set)
+            os_info = _extract_os_info_waterfall(cursor, tables_set)
+
+            partitions: List[Dict[str, Any]] = []
+            if "vfs_partitions" in tables_set:
+                try:
+                    vp_cols = {r[1] for r in cursor.execute("PRAGMA table_info('vfs_partitions');").fetchall()}
+                    p_idx_expr = _sql_coalesce_present_cols(vp_cols, ["part_index", "partition_index"], "0")
+                    lbl_expr = _sql_coalesce_present_cols(vp_cols, ["label", "volume_label", "description"], "''", nullif_empty=True)
+                    fs_expr = _sql_coalesce_present_cols(vp_cols, ["fs_type", "filesystem"], "'UNKNOWN'", nullif_empty=True)
+                    off_expr = _sql_coalesce_present_cols(vp_cols, ["offset_bytes", "start_offset", "start_offset_bytes"], "0")
+                    sz_expr = _sql_coalesce_present_cols(vp_cols, ["size_bytes", "length_bytes"], "0")
+                    ser_expr = _sql_coalesce_present_cols(vp_cols, ["volume_serial", "serial_number"], "''")
+                    boot_expr = _sql_coalesce_present_cols(vp_cols, ["is_boot", "is_bootable"], "FALSE")
+                    for pr in cursor.execute(
+                        f"SELECT {p_idx_expr}, {lbl_expr}, {fs_expr}, {off_expr}, {sz_expr}, {ser_expr}, {boot_expr} FROM vfs_partitions ORDER BY 1 ASC;"
+                    ).fetchall():
+                        partitions.append({
+                            "part_index": int(pr[0] or 0),
+                            "label": str(pr[1] or ""),
+                            "fs_type": str(pr[2] or "UNKNOWN"),
+                            "offset_bytes": int(pr[3] or 0),
+                            "size_bytes": int(pr[4] or 0),
+                            "volume_serial": str(pr[5] or ""),
+                            "is_boot": bool(pr[6]),
+                        })
+                except Exception:
+                    partitions = []
+
+            shadow_copies: List[Dict[str, Any]] = []
+            if "vfs_shadow_copies" in tables_set:
+                try:
+                    vs_cols = {r[1] for r in cursor.execute("PRAGMA table_info('vfs_shadow_copies');").fetchall()}
+                    vi_expr = _sql_coalesce_present_cols(vs_cols, ["vss_index", "store_index"], "0")
+                    pi_expr = _sql_coalesce_present_cols(vs_cols, ["part_index", "partition_index"], "0")
+                    sid_expr = _sql_coalesce_present_cols(vs_cols, ["store_id", "vss_id", "shadow_copy_guid"], "''")
+                    ct_expr = _sql_coalesce_present_cols(vs_cols, ["creation_time", "creation_time_utc"], "NULL", cast_as="VARCHAR")
+                    vsz_expr = _sql_coalesce_present_cols(vs_cols, ["size_bytes", "shadow_copy_size", "store_size_bytes"], "0")
+                    sp_expr = _sql_coalesce_present_cols(vs_cols, ["staged_prefix"], "''")
+                    fst_expr = _sql_coalesce_present_cols(vs_cols, ["files_staged"], "0")
+                    st_expr = _sql_coalesce_present_cols(vs_cols, ["status"], "'DETECTED'")
+                    for vr in cursor.execute(
+                        f"SELECT {vi_expr}, {pi_expr}, {sid_expr}, {ct_expr}, {vsz_expr}, {sp_expr}, {fst_expr}, {st_expr} FROM vfs_shadow_copies ORDER BY 1 ASC;"
+                    ).fetchall():
+                        shadow_copies.append({
+                            "vss_index": int(vr[0] or 0),
+                            "part_index": int(vr[1] or 0),
+                            "store_id": str(vr[2] or ""),
+                            "creation_time": vr[3],
+                            "size_bytes": int(vr[4] or 0),
+                            "staged_prefix": str(vr[5] or ""),
+                            "files_staged": int(vr[6] or 0),
+                            "status": str(vr[7] or "DETECTED"),
+                        })
+                except Exception:
+                    shadow_copies = []
+
+            tool_execution_summary: List[Dict[str, Any]] = []
+            if "processing_logs" in tables_set:
+                try:
+                    l_rows = cursor.execute(
+                        """
+                        SELECT module_name, command_executed, exit_code, rows_ingested, duration_ms, status, error_message, timestamp_utc
+                        FROM (
+                            SELECT log_id, module_name, command_executed, exit_code, rows_ingested, duration_ms, status, error_message, timestamp_utc
+                            FROM processing_logs
+                            ORDER BY log_id DESC
+                            LIMIT 500
+                        ) sub
+                        ORDER BY log_id ASC;
+                        """
+                    ).fetchall()
+                    for r in l_rows:
+                        mod = str(r[0] or "")
+                        if ":" in mod:
+                            stage, tool_name = mod.split(":", 1)[0].strip(), mod.split(":", 1)[1].strip()
+                        else:
+                            stage, tool_name = "Pipeline", mod
+                        tool_execution_summary.append({
+                            "tool_name": tool_name or mod,
+                            "stage": stage,
+                            "status": str(r[5] or "UNKNOWN"),
+                            "row_count": int(r[3] or 0),
+                            "duration_ms": int(r[4] or 0),
+                            "message": str(r[6]) if r[6] else str(r[1] or ""),
+                            "exit_code": r[2],
+                            "timestamp_utc": serialize_db_value(r[7]),
+                        })
+                except Exception:
+                    tool_execution_summary = []
+
+            refined_domains: List[Dict[str, Any]] = []
+            if "view_refined_domains" in tables_set:
+                try:
+                    rd_tbl = query_cache.resolve_physical_table(case_id, cursor, "view_refined_domains", bypass=pipeline_running)
+                    rd_cols = {r[0] for r in cursor.execute(f'DESCRIBE "{rd_tbl}";').fetchall()}
+                    if {"domain", "total_occurrences"}.issubset(rd_cols):
+                        for d_val, d_cnt in cursor.execute(
+                            f'SELECT domain, total_occurrences FROM "{rd_tbl}" ORDER BY total_occurrences DESC LIMIT 10;'
+                        ).fetchall():
+                            refined_domains.append({"domain": d_val, "value": d_val, "count": int(d_cnt or 0)})
+                except Exception:
+                    pass
+            if not refined_domains:
+                refined_domains = [{"domain": d["value"], **d} for d in top_domains]
+
+            refined_users: List[Dict[str, Any]] = []
+            if "view_refined_users" in tables_set:
+                try:
+                    ru_tbl = query_cache.resolve_physical_table(case_id, cursor, "view_refined_users", bypass=pipeline_running)
+                    ru_cols = {r[0] for r in cursor.execute(f'DESCRIBE "{ru_tbl}";').fetchall()}
+                    if {"user_identifier", "total_occurrences"}.issubset(ru_cols):
+                        for u_val, u_cnt in cursor.execute(
+                            f'SELECT user_identifier, SUM(total_occurrences) AS cnt FROM "{ru_tbl}" GROUP BY user_identifier ORDER BY cnt DESC LIMIT 10;'
+                        ).fetchall():
+                            refined_users.append({"user": u_val, "value": u_val, "count": int(u_cnt or 0)})
+                except Exception:
+                    pass
+            if not refined_users:
+                refined_users = [{"user": u["value"], **u} for u in top_users]
+
+            keyword_hits_count = 0
+            if "parsed_keyword_hits" in tables_set:
+                keyword_hits_count = int(cursor.execute("SELECT COUNT(*) FROM parsed_keyword_hits;").fetchone()[0] or 0)
+            elif "case_keywords" in tables_set:
+                keyword_hits_count = int(cursor.execute("SELECT COALESCE(SUM(hit_count), 0) FROM case_keywords;").fetchone()[0] or 0)
+
+            carved_files_count = (
+                int(cursor.execute("SELECT COUNT(*) FROM parsed_carved_files;").fetchone()[0] or 0)
+                if "parsed_carved_files" in tables_set
+                else 0
+            )
+            bulk_extractor_hits_count = 0
+            if "parsed_bulk_extractor_features" in tables_set:
+                bulk_extractor_hits_count = int(
+                    cursor.execute("SELECT COUNT(*) FROM parsed_bulk_extractor_features;").fetchone()[0] or 0
+                )
+            elif "parsed_bulk_extractor_histograms" in tables_set:
+                bulk_extractor_hits_count = int(
+                    cursor.execute("SELECT COALESCE(SUM(count), 0) FROM parsed_bulk_extractor_histograms;").fetchone()[0] or 0
+                )
+
+            refined_highlights = {
+                "domains": refined_domains,
+                "users": refined_users,
+                "keyword_hits_count": keyword_hits_count,
+                "carved_files_count": carved_files_count,
+                "bulk_extractor_hits_count": bulk_extractor_hits_count,
+                "malware_hits_count": yara_total_cnt + stinger_total_cnt,
+                "bookmarks_count": bookmarks_total_cnt,
+            }
+
+        case_db_path = get_case_db_path(case_id)
+        db_size = case_db_path.stat().st_size if case_db_path.exists() else 0
+
+        return {
+            "case_id": case_id,
+            "db_size_bytes": db_size,
+            "total_artifact_rows": total_artifact_rows,
+            "total_artifacts": total_artifact_rows,
+            "timeline_total": timeline_total,
+            "timeline_events": timeline_total,
+            "connections_total": connections_total,
+            "min_timestamp_utc": min_timestamp_utc,
+            "max_timestamp_utc": max_timestamp_utc,
+            "category_counts": category_counts,
+            "categories": categories_list,
+            "top_artifacts": top_artifacts,
+            "top_users": top_users,
+            "top_domains": top_domains,
+            "top_executables": top_executables,
+            "yara_hits": yara_hits,
+            "bookmarks": bookmarks_list,
+            "case_metadata": case_metadata,
+            "os_info": os_info,
+            "partitions": partitions,
+            "shadow_copies": shadow_copies,
+            "tool_execution_summary": tool_execution_summary,
+            "refined_highlights": refined_highlights,
         }
 
-    case_db_path = get_case_db_path(case_id)
-    db_size = case_db_path.stat().st_size if case_db_path.exists() else 0
-
-    return {
-        "case_id": case_id,
-        "db_size_bytes": db_size,
-        "total_artifact_rows": total_artifact_rows,
-        "total_artifacts": total_artifact_rows,
-        "timeline_total": timeline_total,
-        "timeline_events": timeline_total,
-        "connections_total": connections_total,
-        "min_timestamp_utc": min_timestamp_utc,
-        "max_timestamp_utc": max_timestamp_utc,
-        "category_counts": category_counts,
-        "categories": categories_list,
-        "top_artifacts": top_artifacts,
-        "top_users": top_users,
-        "top_domains": top_domains,
-        "top_executables": top_executables,
-        "yara_hits": yara_hits,
-        "bookmarks": bookmarks_list,
-        "case_metadata": case_metadata,
-        "os_info": os_info,
-        "partitions": partitions,
-        "shadow_copies": shadow_copies,
-        "tool_execution_summary": tool_execution_summary,
-        "refined_highlights": refined_highlights,
-    }
+    return query_cache.cached(
+        case_id,
+        "dashboard",
+        _compute_dashboard,
+        persist=True,
+        bypass=pipeline_running,
+    )
 
 
 # ---------------------------------------------------------------------------
 # 4. Table Data Grid & Column Distinct Values
 # ---------------------------------------------------------------------------
+_STAGING_USERFILES_RE = re.compile(r"(?i)(?:^|\\)staging\\UserFiles\\([^\\]+)\\(.+)$")
+_STAGING_ENRICHMENT_RE = re.compile(r"(?i)(?:^|\\)staging\\Enrichment\\(.+)$")
+
+
+def _build_table_filter_sql(
+    case_id: str,
+    cursor: duckdb.DuckDBPyConnection,
+    clean_table: str,
+    columns: List[str],
+    col_types: Dict[str, str],
+    tables_set: set[str],
+    search: str = "",
+    sort_col: str = "_row_id",
+    sort_dir: str = "ASC",
+    column_filters: Optional[Union[str, Dict[str, Any]]] = None,
+    start_time: Optional[str] = None,
+    end_time: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    keywords: Optional[str] = None,
+    tags: Optional[str] = None,
+    bookmarked_only: bool = False,
+) -> Tuple[str, str, str, List[Any]]:
+    col_lookup = {c.lower(): c for c in columns}
+    sort_direction = "DESC" if str(sort_dir).upper() == "DESC" else "ASC"
+    sort_col_clean = str(sort_col).strip().lower()
+    if sort_col_clean in col_lookup:
+        sort_column = col_lookup[sort_col_clean]
+    elif "_row_id" in col_lookup:
+        sort_column = col_lookup["_row_id"]
+    else:
+        sort_column = columns[0]
+
+    parsed_filters: Dict[str, Any] = {}
+    if column_filters:
+        if isinstance(column_filters, str) and column_filters.strip():
+            try:
+                loaded = json.loads(column_filters)
+                if isinstance(loaded, dict):
+                    parsed_filters = loaded
+            except Exception as j_err:
+                print(f"[_query_table_paginated_safe] Warning parsing column_filters JSON: {j_err}")
+        elif isinstance(column_filters, dict):
+            parsed_filters = column_filters
+
+    where_conditions: List[str] = []
+    params: List[Any] = []
+
+    if search and search.strip():
+        s_sql, s_params = query_cache.build_smart_search_clauses(columns, col_types, search, escape_ilike)
+        if s_sql:
+            where_conditions.append(s_sql)
+            params.extend(s_params)
+
+    kw_list = parse_list_param(keywords)
+    if kw_list:
+        kw_or_groups: List[str] = []
+        for kw in kw_list:
+            k_sql, k_params = query_cache.build_smart_search_clauses(columns, col_types, kw, escape_ilike)
+            if k_sql:
+                kw_or_groups.append(k_sql)
+                params.extend(k_params)
+        if kw_or_groups:
+            where_conditions.append("(" + " OR ".join(kw_or_groups) + ")")
+
+    if parsed_filters:
+        col_map = {c.lower(): c for c in columns}
+        for col_key, filter_vals in parsed_filters.items():
+            actual_col = col_map.get(col_key.lower())
+            if not actual_col:
+                continue
+            ctype = col_types.get(actual_col.lower(), "VARCHAR").upper()
+            is_text_col = any(t in ctype for t in ("CHAR", "TEXT", "STRING"))
+            col_expr = f'"{actual_col}"' if is_text_col else f'CAST("{actual_col}" AS VARCHAR)'
+            if isinstance(filter_vals, (list, tuple, set)) and len(filter_vals) > 0:
+                placeholders = ", ".join(["?"] * len(filter_vals))
+                where_conditions.append(f"{col_expr} IN ({placeholders})")
+                params.extend([str(v) for v in filter_vals])
+            elif isinstance(filter_vals, dict):
+                op = str(filter_vals.get("op") or "contains").lower()
+                val = str(filter_vals.get("value") or "")
+                if val:
+                    if op == "eq":
+                        where_conditions.append(f"{col_expr} = ?")
+                        params.append(val)
+                    elif op == "starts_with":
+                        where_conditions.append(f"{col_expr} ILIKE ? ESCAPE '\\'")
+                        params.append(f"{escape_ilike(val)}%")
+                    else:
+                        where_conditions.append(f"{col_expr} ILIKE ? ESCAPE '\\'")
+                        params.append(f"%{escape_ilike(val)}%")
+            elif isinstance(filter_vals, bool):
+                where_conditions.append(f"LOWER({col_expr}) = ?")
+                params.append(str(filter_vals).lower())
+            elif isinstance(filter_vals, (int, float)):
+                where_conditions.append(f"{col_expr} = ?")
+                params.append(str(filter_vals))
+            elif isinstance(filter_vals, str) and filter_vals != "":
+                where_conditions.append(f"{col_expr} ILIKE ? ESCAPE '\\'")
+                params.append(f"%{escape_ilike(filter_vals)}%")
+
+    eff_from = normalize_utc_bound(date_from or start_time, is_end=False)
+    eff_to = normalize_utc_bound(date_to or end_time, is_end=True)
+    if eff_from or eff_to:
+        time_cols = [
+            c for c in columns
+            if any(t in c.lower() for t in ("time", "date", "created", "modified", "lastrun", "timestamp"))
+        ]
+        if time_cols:
+            primary_time_col = next(
+                (c for c in time_cols if "timestamp" in c.lower() or "utc" in c.lower() or "created" in c.lower()),
+                time_cols[0],
+            )
+            pt_type = col_types.get(primary_time_col.lower(), "").upper()
+            ts_lhs = (
+                f'"{primary_time_col}"'
+                if (pt_type.startswith("TIMESTAMP") or pt_type == "DATE")
+                else f'TRY_CAST("{primary_time_col}" AS TIMESTAMP)'
+            )
+            if eff_from:
+                where_conditions.append(f"{ts_lhs} >= TRY_CAST(? AS TIMESTAMP)")
+                params.append(eff_from)
+            if eff_to:
+                where_conditions.append(f"{ts_lhs} <= TRY_CAST(? AS TIMESTAMP)")
+                params.append(eff_to)
+
+    tag_list = parse_list_param(tags)
+    if tag_list or bookmarked_only:
+        if "bookmarks" not in tables_set:
+            where_conditions.append("1=0")
+        else:
+            bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
+            if "source_table" not in bm_cols:
+                where_conditions.append("1=0")
+            else:
+                row_id_col = "_row_id" if "_row_id" in columns else ("timeline_id" if "timeline_id" in columns else columns[0])
+                candidate_src_tables = [clean_table]
+                if clean_table.startswith("view_evtx_"):
+                    candidate_src_tables.append("raw_evtx")
+                elif clean_table == "view_keyword_hits":
+                    candidate_src_tables.append("parsed_keyword_hits")
+                elif clean_table.startswith("view_docs_"):
+                    candidate_src_tables.append("parsed_documents_metadata")
+                src_placeholders = ", ".join(["?"] * len(candidate_src_tables))
+                bm_cond = f"b.source_table IN ({src_placeholders}) AND b.source_row_id = TRY_CAST(\"{row_id_col}\" AS BIGINT)"
+                params.extend(candidate_src_tables)
+                if tag_list:
+                    tag_placeholders = ", ".join(["?"] * len(tag_list))
+                    bm_cond += f" AND b.tag_name IN ({tag_placeholders})"
+                    params.extend(tag_list)
+                where_conditions.append(f"EXISTS (SELECT 1 FROM bookmarks b WHERE {bm_cond})")
+
+    where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
+    return sort_column, sort_direction, where_clause, params
+
+
 def _query_table_paginated_safe(
     case_id: str,
     clean_table: str,
@@ -2898,153 +3087,55 @@ def _query_table_paginated_safe(
     tags: Optional[str] = None,
     bookmarked_only: bool = False,
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        is_ro = case_id not in _running_cases
-        conn = DuckDBManager.get_connection(case_id, read_only=is_ro)
-        cursor = conn.cursor()
-
-        columns = get_table_columns(case_id, clean_table, read_only=is_ro)
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        phys_table = query_cache.resolve_physical_table(case_id, cursor, clean_table, bypass=bypass)
+        columns, col_types, total_count, _is_view = query_cache.table_meta(case_id, cursor, clean_table, bypass=bypass)
         if not columns:
             return {"columns": [], "rows": [], "total_count": 0, "filtered_count": 0}
 
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
-        total_count = int(cursor.execute(f'SELECT COUNT(*) FROM "{clean_table}";').fetchone()[0] or 0)
+        tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
+        sort_column, sort_direction, where_clause, params = _build_table_filter_sql(
+            case_id=case_id,
+            cursor=cursor,
+            clean_table=clean_table,
+            columns=columns,
+            col_types=col_types,
+            tables_set=tables_set,
+            search=search,
+            sort_col=sort_col,
+            sort_dir=sort_dir,
+            column_filters=column_filters,
+            start_time=start_time,
+            end_time=end_time,
+            date_from=date_from,
+            date_to=date_to,
+            keywords=keywords,
+            tags=tags,
+            bookmarked_only=bookmarked_only,
+        )
 
-        col_lookup = {c.lower(): c for c in columns}
-        sort_direction = "DESC" if str(sort_dir).upper() == "DESC" else "ASC"
-        sort_col_clean = str(sort_col).strip().lower()
-        if sort_col_clean in col_lookup:
-            sort_column = col_lookup[sort_col_clean]
-        elif "_row_id" in col_lookup:
-            sort_column = col_lookup["_row_id"]
-        else:
-            sort_column = columns[0]
-
-        parsed_filters: Dict[str, Any] = {}
-        if column_filters:
-            if isinstance(column_filters, str) and column_filters.strip():
-                try:
-                    loaded = json.loads(column_filters)
-                    if isinstance(loaded, dict):
-                        parsed_filters = loaded
-                except Exception as j_err:
-                    print(f"[_query_table_paginated_safe] Warning parsing column_filters JSON: {j_err}")
-            elif isinstance(column_filters, dict):
-                parsed_filters = column_filters
-
-        where_conditions: List[str] = []
-        params: List[Any] = []
-
-        if search and search.strip():
-            search_pattern = f"%{escape_ilike(search.strip())}%"
-            ilike_clauses = [f"CAST(\"{col}\" AS VARCHAR) ILIKE ? ESCAPE '\\'" for col in columns]
-            where_conditions.append(f"({' OR '.join(ilike_clauses)})")
-            params.extend([search_pattern] * len(columns))
-
-        kw_list = parse_list_param(keywords)
-        if kw_list:
-            kw_or_groups: List[str] = []
-            for kw in kw_list:
-                kw_pat = f"%{escape_ilike(kw)}%"
-                kw_or_groups.append(
-                    "(" + " OR ".join([f"CAST(\"{col}\" AS VARCHAR) ILIKE ? ESCAPE '\\'" for col in columns]) + ")"
-                )
-                params.extend([kw_pat] * len(columns))
-            where_conditions.append("(" + " OR ".join(kw_or_groups) + ")")
-
-        if parsed_filters:
-            col_map = {c.lower(): c for c in columns}
-            for col_key, filter_vals in parsed_filters.items():
-                actual_col = col_map.get(col_key.lower())
-                if not actual_col:
-                    continue
-                if isinstance(filter_vals, (list, tuple, set)) and len(filter_vals) > 0:
-                    placeholders = ", ".join(["?"] * len(filter_vals))
-                    where_conditions.append(f'CAST("{actual_col}" AS VARCHAR) IN ({placeholders})')
-                    params.extend([str(v) for v in filter_vals])
-                elif isinstance(filter_vals, dict):
-                    op = str(filter_vals.get("op") or "contains").lower()
-                    val = str(filter_vals.get("value") or "")
-                    if val:
-                        if op == "eq":
-                            where_conditions.append(f'CAST("{actual_col}" AS VARCHAR) = ?')
-                            params.append(val)
-                        elif op == "starts_with":
-                            where_conditions.append(f"CAST(\"{actual_col}\" AS VARCHAR) ILIKE ? ESCAPE '\\'")
-                            params.append(f"{escape_ilike(val)}%")
-                        else:
-                            where_conditions.append(f"CAST(\"{actual_col}\" AS VARCHAR) ILIKE ? ESCAPE '\\'")
-                            params.append(f"%{escape_ilike(val)}%")
-                elif isinstance(filter_vals, bool):
-                    where_conditions.append(f'LOWER(CAST("{actual_col}" AS VARCHAR)) = ?')
-                    params.append(str(filter_vals).lower())
-                elif isinstance(filter_vals, (int, float)):
-                    where_conditions.append(f'CAST("{actual_col}" AS VARCHAR) = ?')
-                    params.append(str(filter_vals))
-                elif isinstance(filter_vals, str) and filter_vals != "":
-                    where_conditions.append(f"CAST(\"{actual_col}\" AS VARCHAR) ILIKE ? ESCAPE '\\'")
-                    params.append(f"%{escape_ilike(filter_vals)}%")
-
-        eff_from = normalize_utc_bound(date_from or start_time, is_end=False)
-        eff_to = normalize_utc_bound(date_to or end_time, is_end=True)
-        if eff_from or eff_to:
-            time_cols = [
-                c for c in columns
-                if any(t in c.lower() for t in ("time", "date", "created", "modified", "lastrun", "timestamp"))
-            ]
-            if time_cols:
-                primary_time_col = next(
-                    (c for c in time_cols if "timestamp" in c.lower() or "utc" in c.lower() or "created" in c.lower()),
-                    time_cols[0],
-                )
-                if eff_from:
-                    where_conditions.append(f'TRY_CAST("{primary_time_col}" AS TIMESTAMP) >= TRY_CAST(? AS TIMESTAMP)')
-                    params.append(eff_from)
-                if eff_to:
-                    where_conditions.append(f'TRY_CAST("{primary_time_col}" AS TIMESTAMP) <= TRY_CAST(? AS TIMESTAMP)')
-                    params.append(eff_to)
-
-        tag_list = parse_list_param(tags)
-        if tag_list or bookmarked_only:
-            if "bookmarks" not in tables_set:
-                where_conditions.append("1=0")
-            else:
-                bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
-                if "source_table" not in bm_cols:
-                    where_conditions.append("1=0")
-                else:
-                    row_id_col = "_row_id" if "_row_id" in columns else ("timeline_id" if "timeline_id" in columns else columns[0])
-                    candidate_src_tables = [clean_table]
-                    if clean_table.startswith("view_evtx_"):
-                        candidate_src_tables.append("raw_evtx")
-                    elif clean_table == "view_keyword_hits":
-                        candidate_src_tables.append("parsed_keyword_hits")
-                    elif clean_table.startswith("view_docs_"):
-                        candidate_src_tables.append("parsed_documents_metadata")
-                    src_placeholders = ", ".join(["?"] * len(candidate_src_tables))
-                    bm_cond = f"b.source_table IN ({src_placeholders}) AND b.source_row_id = TRY_CAST(\"{row_id_col}\" AS BIGINT)"
-                    params.extend(candidate_src_tables)
-                    if tag_list:
-                        tag_placeholders = ", ".join(["?"] * len(tag_list))
-                        bm_cond += f" AND b.tag_name IN ({tag_placeholders})"
-                        params.extend(tag_list)
-                    where_conditions.append(f"EXISTS (SELECT 1 FROM bookmarks b WHERE {bm_cond})")
-
-        where_clause = f"WHERE {' AND '.join(where_conditions)}" if where_conditions else ""
         if where_clause:
+            cnt_sig = hashlib.sha1(
+                f"{phys_table}|{where_clause}|{json.dumps(params, default=str)}".encode("utf-8", errors="ignore")
+            ).hexdigest()
             filtered_count = int(
-                cursor.execute(f'SELECT COUNT(*) FROM "{clean_table}" {where_clause};', params).fetchone()[0] or 0
+                query_cache.cached(
+                    case_id,
+                    f"grid_cnt:{cnt_sig}",
+                    lambda: int(
+                        cursor.execute(f'SELECT COUNT(*) FROM "{phys_table}" {where_clause};', params).fetchone()[0] or 0
+                    ),
+                    persist=False,
+                    bypass=bypass,
+                )
             )
         else:
             filtered_count = total_count
 
         fetch_query = (
-            f'SELECT * FROM "{clean_table}" '
+            f'SELECT * FROM "{phys_table}" '
             f'{where_clause} '
             f'ORDER BY "{sort_column}" {sort_direction} '
             f'LIMIT ? OFFSET ?;'
@@ -3052,21 +3143,22 @@ def _query_table_paginated_safe(
         result_rows = cursor.execute(fetch_query, params + [limit, offset]).fetchall()
 
         serialized_rows = [dict(zip(columns, row)) for row in result_rows]
-        for s_row in serialized_rows:
-            fp_val = s_row.get("file_path")
-            if isinstance(fp_val, str) and "staging" in fp_val.lower():
-                if not s_row.get("source_file"):
-                    s_row["source_file"] = fp_val
-                p_norm = fp_val.replace("/", "\\")
-                m_u = re.search(r"(?i)(?:^|\\)staging\\UserFiles\\([^\\]+)\\(.+)$", p_norm)
-                m_e = re.search(r"(?i)(?:^|\\)staging\\Enrichment\\(.+)$", p_norm)
-                if m_u:
-                    s_row["file_path"] = f"C:\\Users\\{m_u.group(1)}\\{m_u.group(2)}"
-                elif m_e:
-                    drv, rel = _strip_optional_partition_label(m_e.group(1))
-                    if rel.lower().startswith("userfiles\\"):
-                        rel = "Users\\" + rel[10:]
-                    s_row["file_path"] = f"{drv}{rel.lstrip(chr(92))}"
+        if "file_path" in columns:
+            for s_row in serialized_rows:
+                fp_val = s_row.get("file_path")
+                if isinstance(fp_val, str) and "staging" in fp_val.lower():
+                    if not s_row.get("source_file"):
+                        s_row["source_file"] = fp_val
+                    p_norm = fp_val.replace("/", "\\")
+                    m_u = _STAGING_USERFILES_RE.search(p_norm)
+                    m_e = _STAGING_ENRICHMENT_RE.search(p_norm)
+                    if m_u:
+                        s_row["file_path"] = f"C:\\Users\\{m_u.group(1)}\\{m_u.group(2)}"
+                    elif m_e:
+                        drv, rel = _strip_optional_partition_label(m_e.group(1))
+                        if rel.lower().startswith("userfiles\\"):
+                            rel = "Users\\" + rel[10:]
+                        s_row["file_path"] = f"{drv}{rel.lstrip(chr(92))}"
 
         return {
             "columns": columns,
@@ -3189,17 +3281,16 @@ def get_table_column_distinct(
     if not column_name or not re.fullmatch(r"[A-Za-z0-9_]+", column_name):
         raise HTTPException(status_code=400, detail="Invalid column name")
 
-    with DuckDBManager.get_lock(case_id):
-        try:
-            distinct_rows = get_distinct_column_values(
-                case_id,
-                clean_table,
-                column_name,
-                limit=500,
-                read_only=case_id not in _running_cases,
-            )
-        except ValueError as err:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err))
+    try:
+        distinct_rows = get_distinct_column_values(
+            case_id,
+            clean_table,
+            column_name,
+            limit=500,
+            read_only=case_id not in _running_cases,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err))
     return [{"value": serialize_db_value(item["value"]), "count": item["count"]} for item in distinct_rows]
 
 
@@ -3223,16 +3314,10 @@ def get_regripper_plugins(
     limit: int = Query(5000, ge=1, le=50000),
     offset: int = Query(0, ge=0),
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "raw_regripper" not in tables_set:
             return {"case_id": case_id, "total": 0, "plugins": [], "entries": []}
 
@@ -3316,15 +3401,10 @@ def get_regripper_plugins(
 
 @app.get("/api/cases/{case_id}/regripper/categories", include_in_schema=False)
 def get_regripper_categories(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "raw_regripper" not in tables:
             return {"case_id": case_id, "categories": []}
         rows = cursor.execute(
@@ -3339,17 +3419,11 @@ def get_regripper_plugin_detail(
     plugin_name: str,
     hive: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-
-        tables = [
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_name = 'raw_regripper';"
-            ).fetchall()
-        ]
-        if not tables:
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
+        if "raw_regripper" not in tables:
             raise HTTPException(status_code=404, detail="RegRipper table raw_regripper not found")
 
         where_sql = "WHERE LOWER(plugin_name) = LOWER(?)"
@@ -3394,6 +3468,7 @@ def trigger_regripper_analysis(case_id: str) -> Dict[str, Any]:
     case_dir = get_case_dir(case_id)
     runner = RegRipperRunner(case_id=case_id, case_dir=case_dir)
     res = runner.run()
+    query_cache.invalidate(case_id)
     if not was_rw and case_id not in _running_cases:
         with DuckDBManager.get_lock(case_id):
             if DuckDBManager.has_rw_connection(case_id):
@@ -3418,44 +3493,43 @@ _SYNTHESIZED_MACB_SQL = """CONCAT(
 
 @app.get("/api/cases/{case_id}/timeline/stats", summary="Master timeline bounds, total events, and category breakdown")
 def get_master_timeline_stats(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+
+    def _compute_stats() -> Dict[str, Any]:
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
+            if "master_timeline" not in tables_set:
+                return {
+                    "case_id": case_id,
+                    "total_events": 0,
+                    "total_count": 0,
+                    "min_timestamp_utc": None,
+                    "max_timestamp_utc": None,
+                    "categories": {},
+                }
+            base_guard = "timestamp_utc IS NOT NULL AND timestamp_utc > '1970-01-02'::TIMESTAMP AND timestamp_utc < '2099-01-01'::TIMESTAMP"
+            cnt, min_ts, max_ts = cursor.execute(
+                f"SELECT COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc) FROM master_timeline WHERE {base_guard};"
+            ).fetchone()
+            cat_rows = cursor.execute(
+                f"SELECT COALESCE(category, 'OTHER'), COUNT(*) FROM master_timeline WHERE {base_guard} GROUP BY 1 ORDER BY 2 DESC;"
             ).fetchall()
-        }
-        if "master_timeline" not in tables_set:
+            norm_cats: Dict[str, int] = {}
+            for r in cat_rows:
+                raw_c = str(r[0] or "OTHER")
+                c_key = "OTHER" if raw_c == "OTHER" else _normalize_canonical_category(raw_c)
+                norm_cats[c_key] = norm_cats.get(c_key, 0) + int(r[1] or 0)
             return {
                 "case_id": case_id,
-                "total_events": 0,
-                "total_count": 0,
-                "min_timestamp_utc": None,
-                "max_timestamp_utc": None,
-                "categories": {},
+                "total_events": int(cnt or 0),
+                "total_count": int(cnt or 0),
+                "min_timestamp_utc": serialize_db_value(min_ts),
+                "max_timestamp_utc": serialize_db_value(max_ts),
+                "categories": norm_cats,
             }
-        base_guard = "timestamp_utc IS NOT NULL AND timestamp_utc > '1970-01-02'::TIMESTAMP AND timestamp_utc < '2099-01-01'::TIMESTAMP"
-        cnt, min_ts, max_ts = cursor.execute(
-            f"SELECT COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc) FROM master_timeline WHERE {base_guard};"
-        ).fetchone()
-        cat_rows = cursor.execute(
-            f"SELECT COALESCE(category, 'OTHER'), COUNT(*) FROM master_timeline WHERE {base_guard} GROUP BY 1 ORDER BY 2 DESC;"
-        ).fetchall()
-        norm_cats: Dict[str, int] = {}
-        for r in cat_rows:
-            raw_c = str(r[0] or "OTHER")
-            c_key = "OTHER" if raw_c == "OTHER" else _normalize_canonical_category(raw_c)
-            norm_cats[c_key] = norm_cats.get(c_key, 0) + int(r[1] or 0)
-        return {
-            "case_id": case_id,
-            "total_events": int(cnt or 0),
-            "total_count": int(cnt or 0),
-            "min_timestamp_utc": serialize_db_value(min_ts),
-            "max_timestamp_utc": serialize_db_value(max_ts),
-            "categories": norm_cats,
-        }
+
+    return query_cache.cached(case_id, "timeline_stats", _compute_stats, persist=True, bypass=bypass)
 
 
 @app.get("/api/cases/{case_id}/timeline", summary="Chronological super-timeline with histogram")
@@ -3478,16 +3552,10 @@ def get_master_timeline(
     tags: Optional[str] = Query(None),
     bookmarked_only: bool = Query(False),
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "master_timeline" not in tables_set:
             return {
                 "case_id": case_id,
@@ -3502,14 +3570,24 @@ def get_master_timeline(
                 "offset": offset,
             }
 
-        actual_cols = [r[0] for r in cursor.execute("DESCRIBE master_timeline;").fetchall()]
+        actual_cols, _tl_types, _tl_total_all, _tl_is_view = query_cache.table_meta(
+            case_id, cursor, "master_timeline", bypass=bypass
+        )
         has_macb = "macb" in actual_cols
         macb_expr = f"COALESCE(NULLIF(TRIM(CAST(macb AS VARCHAR)), ''), {_SYNTHESIZED_MACB_SQL})" if has_macb else _SYNTHESIZED_MACB_SQL
 
         base_guard = "timestamp_utc IS NOT NULL AND timestamp_utc > '1970-01-02'::TIMESTAMP AND timestamp_utc < '2099-01-01'::TIMESTAMP"
-        total_count, min_ts_raw, max_ts_raw = cursor.execute(
-            f"SELECT COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc) FROM master_timeline WHERE {base_guard};"
-        ).fetchone()
+        total_count, min_ts_raw, max_ts_raw = query_cache.cached(
+            case_id,
+            "timeline_bounds",
+            lambda: tuple(
+                cursor.execute(
+                    f"SELECT COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc) FROM master_timeline WHERE {base_guard};"
+                ).fetchone()
+            ),
+            persist=False,
+            bypass=bypass,
+        )
 
         where_parts = [base_guard]
         params: List[Any] = []
@@ -3610,8 +3688,35 @@ def get_master_timeline(
                     where_parts.append(f"EXISTS (SELECT 1 FROM bookmarks b WHERE {bm_pred})")
 
         where_sql = f"WHERE {' AND '.join(where_parts)}"
-        filtered_count = int(
-            cursor.execute(f"SELECT COUNT(*) FROM master_timeline {where_sql};", params).fetchone()[0] or 0
+        tl_filter_sig = hashlib.sha1(
+            f"{where_sql}|{json.dumps(params, default=str)}".encode("utf-8", errors="ignore")
+        ).hexdigest()
+
+        def _compute_tl_count_and_hist() -> Tuple[int, List[Dict[str, Any]]]:
+            if len(where_parts) == 1 and not params:
+                f_cnt = int(total_count or 0)
+            else:
+                f_cnt = int(
+                    cursor.execute(f"SELECT COUNT(*) FROM master_timeline {where_sql};", params).fetchone()[0] or 0
+                )
+            hist_sql = f"""
+                SELECT CAST(DATE_TRUNC('day', timestamp_utc) AS VARCHAR) AS day_bucket,
+                       COUNT(*) AS event_count
+                FROM master_timeline
+                {where_sql}
+                GROUP BY DATE_TRUNC('day', timestamp_utc)
+                ORDER BY DATE_TRUNC('day', timestamp_utc) ASC;
+            """
+            raw_hist = cursor.execute(hist_sql, params).fetchall()
+            hist = [{"day": row[0], "count": int(row[1] or 0)} for row in raw_hist]
+            return f_cnt, hist
+
+        filtered_count, histogram = query_cache.cached(
+            case_id,
+            f"timeline_meta:{tl_filter_sig}",
+            _compute_tl_count_and_hist,
+            persist=False,
+            bypass=bypass,
         )
 
         order_dir = "ASC" if str(sort_dir).strip().lower() == "asc" else "DESC"
@@ -3696,17 +3801,6 @@ def get_master_timeline(
             if ev.get("category"):
                 ev["category"] = _normalize_canonical_category(ev["category"])
 
-        hist_sql = f"""
-            SELECT CAST(DATE_TRUNC('day', timestamp_utc) AS VARCHAR) AS day_bucket,
-                   COUNT(*) AS event_count
-            FROM master_timeline
-            {where_sql}
-            GROUP BY DATE_TRUNC('day', timestamp_utc)
-            ORDER BY DATE_TRUNC('day', timestamp_utc) ASC;
-        """
-        raw_hist = cursor.execute(hist_sql, params).fetchall()
-        histogram = [{"day": row[0], "count": int(row[1] or 0)} for row in raw_hist]
-
     resp_payload: Dict[str, Any] = {
         "case_id": case_id,
         "total_count": int(total_count or 0),
@@ -3736,16 +3830,10 @@ def get_entity_connections(
     search: Optional[str] = Query(None),
     keywords: Optional[str] = Query(None),
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "entity_connections" not in tables_set:
             return {
                 "case_id": case_id,
@@ -5314,6 +5402,7 @@ def save_to_folder(
 @app.get("/api/cases/{case_id}/export/csv", include_in_schema=False)
 def export_table_csv(
     case_id: str,
+    background_tasks: BackgroundTasks,
     table_name: Optional[str] = None,
     table: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
@@ -5328,6 +5417,63 @@ def export_table_csv(
 ):
     eff_table = table_name if table_name is not None else table
     clean_tbl = _validate_existing_table_or_raise(case_id, eff_table)
+    bypass = case_id in _running_cases
+
+    # Fast native DuckDB CSV export via temp file + FileResponse (O(N), avoids quadratic OFFSET batches)
+    tmp_path: Optional[str] = None
+    try:
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            phys_table = query_cache.resolve_physical_table(case_id, cursor, clean_tbl, bypass=bypass)
+            columns, col_types, _total_cnt, _is_view = query_cache.table_meta(case_id, cursor, clean_tbl, bypass=bypass)
+            if columns:
+                tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
+                sort_column, sort_direction, where_clause, params = _build_table_filter_sql(
+                    case_id=case_id,
+                    cursor=cursor,
+                    clean_table=clean_tbl,
+                    columns=columns,
+                    col_types=col_types,
+                    tables_set=tables_set,
+                    search=search or "",
+                    column_filters=column_filters,
+                    start_time=start_time,
+                    end_time=end_time,
+                    date_from=date_from,
+                    date_to=date_to,
+                    keywords=keywords,
+                    tags=tags,
+                    bookmarked_only=bookmarked_only,
+                )
+                fd, tmp_path = tempfile.mkstemp(prefix=f"wft_{clean_tbl}_", suffix=".csv")
+                os.close(fd)
+                export_sql = f'SELECT * FROM "{phys_table}" {where_clause} ORDER BY "{sort_column}" {sort_direction}'
+                if params:
+                    cursor.sql(export_sql, params=params).write_csv(tmp_path, header=True)
+                else:
+                    safe_tmp = tmp_path.replace("'", "''")
+                    cursor.execute(f"COPY ({export_sql}) TO '{safe_tmp}' (HEADER, DELIMITER ',');")
+
+                def _cleanup_tmp(path_to_rm: str) -> None:
+                    try:
+                        if os.path.exists(path_to_rm):
+                            os.unlink(path_to_rm)
+                    except OSError:
+                        pass
+
+                background_tasks.add_task(_cleanup_tmp, tmp_path)
+                return FileResponse(
+                    path=tmp_path,
+                    media_type="text/csv",
+                    filename=f"{clean_tbl}_export.csv",
+                )
+    except Exception as export_err:
+        print(f"[export_table_csv] Native CSV export fallback for {clean_tbl}: {export_err}")
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
     cols = get_table_columns(case_id, clean_tbl, read_only=case_id not in _running_cases)
 
     import csv
@@ -5476,10 +5622,46 @@ def _is_timestomped_pair(si_created: Any, fn_created: Any, si_modified: Any = No
     return False
 
 
-def _clean_legacy_synthetic_mft(cur: duckdb.DuckDBPyConnection) -> None:
-    """Purge any legacy synthetic partition placeholder rows from raw_mft."""
+_legacy_mft_cleaned_cases: set[str] = set()
+_legacy_mft_cleaned_lock = threading.Lock()
+
+
+def _clean_legacy_synthetic_mft(cur: duckdb.DuckDBPyConnection, case_id: Optional[str] = None) -> None:
+    """Purge any legacy synthetic partition placeholder rows from raw_mft at most once per case."""
+    if not case_id:
+        return
+    cid_low = case_id.strip().lower()
+    with _legacy_mft_cleaned_lock:
+        if cid_low in _legacy_mft_cleaned_cases:
+            return
     try:
-        cur.execute("DELETE FROM raw_mft WHERE regexp_matches(COALESCE(ParentPath, ''), '^\\.\\\\__[A-Z]+[0-9]+__');")
+        row = cur.execute("SELECT value FROM case_metadata WHERE key = 'legacy_mft_cleaned' LIMIT 1;").fetchone()
+        if row and str(row[0]) == "1":
+            with _legacy_mft_cleaned_lock:
+                _legacy_mft_cleaned_cases.add(cid_low)
+            return
+    except Exception:
+        pass
+    if case_id in _running_cases:
+        return
+    try:
+        has_legacy = cur.execute(
+            "SELECT 1 FROM raw_mft WHERE regexp_matches(COALESCE(ParentPath, ''), '^\\.\\\\__[A-Z]+[0-9]+__') LIMIT 1;"
+        ).fetchone()
+        if not has_legacy:
+            with _legacy_mft_cleaned_lock:
+                _legacy_mft_cleaned_cases.add(cid_low)
+            return
+    except Exception:
+        with _legacy_mft_cleaned_lock:
+            _legacy_mft_cleaned_cases.add(cid_low)
+        return
+    try:
+        with DuckDBManager.get_lock(case_id):
+            wconn = DuckDBManager.get_connection(case_id, read_only=False)
+            _schema_clean_legacy_synthetic_mft(wconn, case_id)
+        with _legacy_mft_cleaned_lock:
+            _legacy_mft_cleaned_cases.add(cid_low)
     except Exception:
         pass
 
@@ -5530,302 +5712,328 @@ def get_filesystem_tree(
     eff_part = part_index if part_index is not None else parsed_part
     eff_vss = vss_index if vss_index is not None else parsed_vss
 
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cur = conn.cursor()
-        tables = {
-            r[0]
-            for r in cur.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema='main';"
-            ).fetchall()
-        }
-        if "raw_mft" in tables:
-            _clean_legacy_synthetic_mft(cur)
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
 
-        case_dir = get_case_dir(case_id, create_if_missing=False)
-        staging_dir = (case_dir / "staging").resolve() if case_dir.is_dir() else None
-        carved_dir = (case_dir / "carved").resolve() if case_dir.is_dir() else None
+    def _compute_fs_tree() -> Dict[str, Any]:
+        with DuckDBManager.read_cursor(case_id) as cur:
+            tables = set(query_cache.get_table_types_map(case_id, cur, bypass=bypass).keys())
+            if "raw_mft" in tables:
+                _clean_legacy_synthetic_mft(cur, case_id=case_id)
 
-        partitions_meta: List[Dict[str, Any]] = []
-        if "vfs_partitions" in tables:
-            vp_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_partitions');").fetchall()}
-            p_idx_expr = _sql_coalesce_present_cols(vp_cols, ["part_index", "partition_index"], "0")
-            lbl_expr = _sql_coalesce_present_cols(vp_cols, ["label", "volume_label", "description"], "''", nullif_empty=True)
-            fs_expr = _sql_coalesce_present_cols(vp_cols, ["fs_type", "filesystem"], "'UNKNOWN'", nullif_empty=True)
-            off_expr = _sql_coalesce_present_cols(vp_cols, ["offset_bytes", "start_offset", "start_offset_bytes"], "0")
-            sz_expr = _sql_coalesce_present_cols(vp_cols, ["size_bytes", "length_bytes"], "0")
-            ser_expr = _sql_coalesce_present_cols(vp_cols, ["volume_serial", "serial_number"], "''")
-            boot_expr = _sql_coalesce_present_cols(vp_cols, ["is_boot", "is_bootable"], "FALSE")
-            for pr in cur.execute(
-                f"SELECT {p_idx_expr}, {lbl_expr}, {fs_expr}, {off_expr}, {sz_expr}, {ser_expr}, {boot_expr} FROM vfs_partitions ORDER BY 1 ASC;"
-            ).fetchall():
-                partitions_meta.append({
-                    "part_index": int(pr[0] or 0),
-                    "label": str(pr[1] or ""),
-                    "fs_type": str(pr[2] or "UNKNOWN"),
-                    "offset_bytes": int(pr[3] or 0),
-                    "size_bytes": int(pr[4] or 0),
-                    "volume_serial": str(pr[5] or ""),
-                    "is_boot": bool(pr[6]),
-                })
+            case_dir = get_case_dir(case_id, create_if_missing=False)
+            staging_dir = (case_dir / "staging").resolve() if case_dir.is_dir() else None
+            carved_dir = (case_dir / "carved").resolve() if case_dir.is_dir() else None
 
-        vss_meta: List[Dict[str, Any]] = []
-        if "vfs_shadow_copies" in tables:
-            vs_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_shadow_copies');").fetchall()}
-            vi_expr = _sql_coalesce_present_cols(vs_cols, ["vss_index", "store_index"], "0")
-            pi_expr = _sql_coalesce_present_cols(vs_cols, ["part_index", "partition_index"], "0")
-            sid_expr = _sql_coalesce_present_cols(vs_cols, ["store_id", "vss_id", "shadow_copy_guid"], "''")
-            ct_expr = _sql_coalesce_present_cols(vs_cols, ["creation_time", "creation_time_utc"], "NULL", cast_as="VARCHAR")
-            vsz_expr = _sql_coalesce_present_cols(vs_cols, ["size_bytes", "shadow_copy_size", "store_size_bytes"], "0")
-            fst_expr = _sql_coalesce_present_cols(vs_cols, ["files_staged"], "0")
-            st_expr = _sql_coalesce_present_cols(vs_cols, ["status"], "'DETECTED'")
-            sp_expr = _sql_coalesce_present_cols(vs_cols, ["staged_prefix"], "''")
-            for vr in cur.execute(
-                f"SELECT {vi_expr}, {pi_expr}, {sid_expr}, {ct_expr}, {vsz_expr}, {fst_expr}, {st_expr}, {sp_expr} FROM vfs_shadow_copies ORDER BY 1 ASC;"
-            ).fetchall():
-                vss_meta.append({
-                    "vss_index": int(vr[0] or 0),
-                    "part_index": int(vr[1] or 0),
-                    "store_id": str(vr[2] or ""),
-                    "creation_time": vr[3],
-                    "size_bytes": int(vr[4] or 0),
-                    "files_staged": int(vr[5] or 0),
-                    "status": str(vr[6] or "DETECTED"),
-                    "staged_prefix": str(vr[7] or ""),
-                })
+            partitions_meta: List[Dict[str, Any]] = []
+            if "vfs_partitions" in tables:
+                vp_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_partitions');").fetchall()}
+                p_idx_expr = _sql_coalesce_present_cols(vp_cols, ["part_index", "partition_index"], "0")
+                lbl_expr = _sql_coalesce_present_cols(vp_cols, ["label", "volume_label", "description"], "''", nullif_empty=True)
+                fs_expr = _sql_coalesce_present_cols(vp_cols, ["fs_type", "filesystem"], "'UNKNOWN'", nullif_empty=True)
+                off_expr = _sql_coalesce_present_cols(vp_cols, ["offset_bytes", "start_offset", "start_offset_bytes"], "0")
+                sz_expr = _sql_coalesce_present_cols(vp_cols, ["size_bytes", "length_bytes"], "0")
+                ser_expr = _sql_coalesce_present_cols(vp_cols, ["volume_serial", "serial_number"], "''")
+                boot_expr = _sql_coalesce_present_cols(vp_cols, ["is_boot", "is_bootable"], "FALSE")
+                for pr in cur.execute(
+                    f"SELECT {p_idx_expr}, {lbl_expr}, {fs_expr}, {off_expr}, {sz_expr}, {ser_expr}, {boot_expr} FROM vfs_partitions ORDER BY 1 ASC;"
+                ).fetchall():
+                    partitions_meta.append({
+                        "part_index": int(pr[0] or 0),
+                        "label": str(pr[1] or ""),
+                        "fs_type": str(pr[2] or "UNKNOWN"),
+                        "offset_bytes": int(pr[3] or 0),
+                        "size_bytes": int(pr[4] or 0),
+                        "volume_serial": str(pr[5] or ""),
+                        "is_boot": bool(pr[6]),
+                    })
 
-        carved_cnt = 0
-        if "parsed_carved_files" in tables:
-            carved_cnt = int(cur.execute("SELECT COUNT(*) FROM parsed_carved_files;").fetchone()[0] or 0)
-        elif carved_dir and carved_dir.is_dir():
-            carved_cnt = sum(1 for p in carved_dir.rglob("*") if p.is_file())
+            vss_meta: List[Dict[str, Any]] = []
+            if "vfs_shadow_copies" in tables:
+                vs_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_shadow_copies');").fetchall()}
+                vi_expr = _sql_coalesce_present_cols(vs_cols, ["vss_index", "store_index"], "0")
+                pi_expr = _sql_coalesce_present_cols(vs_cols, ["part_index", "partition_index"], "0")
+                sid_expr = _sql_coalesce_present_cols(vs_cols, ["store_id", "vss_id", "shadow_copy_guid"], "''")
+                ct_expr = _sql_coalesce_present_cols(vs_cols, ["creation_time", "creation_time_utc"], "NULL", cast_as="VARCHAR")
+                vsz_expr = _sql_coalesce_present_cols(vs_cols, ["size_bytes", "shadow_copy_size", "store_size_bytes"], "0")
+                fst_expr = _sql_coalesce_present_cols(vs_cols, ["files_staged"], "0")
+                st_expr = _sql_coalesce_present_cols(vs_cols, ["status"], "'DETECTED'")
+                sp_expr = _sql_coalesce_present_cols(vs_cols, ["staged_prefix"], "''")
+                for vr in cur.execute(
+                    f"SELECT {vi_expr}, {pi_expr}, {sid_expr}, {ct_expr}, {vsz_expr}, {fst_expr}, {st_expr}, {sp_expr} FROM vfs_shadow_copies ORDER BY 1 ASC;"
+                ).fetchall():
+                    vss_meta.append({
+                        "vss_index": int(vr[0] or 0),
+                        "part_index": int(vr[1] or 0),
+                        "store_id": str(vr[2] or ""),
+                        "creation_time": vr[3],
+                        "size_bytes": int(vr[4] or 0),
+                        "files_staged": int(vr[5] or 0),
+                        "status": str(vr[6] or "DETECTED"),
+                        "staged_prefix": str(vr[7] or ""),
+                    })
 
-        folders: List[Dict[str, Any]] = []
-        seen_names: set[str] = set()
+            carved_cnt = 0
+            if "parsed_carved_files" in tables:
+                carved_cnt = int(cur.execute("SELECT COUNT(*) FROM parsed_carved_files;").fetchone()[0] or 0)
+            elif carved_dir and carved_dir.is_dir():
+                carved_cnt = sum(1 for p in carved_dir.rglob("*") if p.is_file())
 
-        if kind == "carved":
-            return {
-                "case_id": case_id,
-                "folders": [],
-                "items": [],
-                "nodes": [],
-                "total_folders": 0,
-                "partitions": partitions_meta,
-                "shadow_copies": vss_meta,
-                "carved_files_count": carved_cnt,
-            }
+            folders: List[Dict[str, Any]] = []
+            seen_names: set[str] = set()
 
-        if kind == "root" and eff_part is None and eff_vss is None:
-            for pm in partitions_meta:
-                pidx = pm["part_index"]
-                sz_lbl = f" ({format_bytes_human(pm['size_bytes'])})" if pm["size_bytes"] > 0 else ""
-                p_title = f"Partition {pidx}: {pm['label'] or pm['fs_type']}{sz_lbl}".strip(": ")
-                if len(partitions_meta) > 1 or "vfs_files" in tables:
-                    folders.append(_make_tree_folder_dict(
-                        folder_name=p_title,
-                        folder_path=f"Part{pidx}:",
-                        parent_path=".",
-                        file_count=0,
-                        node_type="partition",
-                        extra=pm,
-                    ))
-            for vm in vss_meta:
-                vidx = vm["vss_index"]
-                ct_lbl = f" ({vm['creation_time']})" if vm.get("creation_time") else ""
-                folders.append(_make_tree_folder_dict(
-                    folder_name=f"VSS #{vidx}{ct_lbl}",
-                    folder_path=f"VSS #{vidx}",
-                    parent_path=".",
-                    file_count=vm.get("files_staged", 0),
-                    node_type="vss",
-                    extra=vm,
-                ))
-            if carved_cnt > 0:
-                folders.append(_make_tree_folder_dict(
-                    folder_name=f"Carved Files ({carved_cnt})",
-                    folder_path="Carved Files",
-                    parent_path=".",
-                    file_count=carved_cnt,
-                    node_type="carved",
-                ))
-            if len(partitions_meta) > 1 and "vfs_files" in tables:
+            if kind == "carved":
                 return {
                     "case_id": case_id,
-                    "folders": folders,
-                    "items": folders,
-                    "nodes": folders,
-                    "total_folders": len(folders),
+                    "folders": [],
+                    "items": [],
+                    "nodes": [],
+                    "total_folders": 0,
                     "partitions": partitions_meta,
                     "shadow_copies": vss_meta,
                     "carved_files_count": carved_cnt,
                 }
 
-        norm_rel = inner_rel if kind in ("part", "vss", "folder") else "."
-        path_prefix = f"Part{eff_part}:" if eff_part is not None and len(partitions_meta) > 1 else (f"VSS #{eff_vss}" if eff_vss is not None else ".")
+            if kind == "root" and eff_part is None and eff_vss is None:
+                for pm in partitions_meta:
+                    pidx = pm["part_index"]
+                    sz_lbl = f" ({format_bytes_human(pm['size_bytes'])})" if pm["size_bytes"] > 0 else ""
+                    p_title = f"Partition {pidx}: {pm['label'] or pm['fs_type']}{sz_lbl}".strip(": ")
+                    if len(partitions_meta) > 1 or "vfs_files" in tables:
+                        folders.append(_make_tree_folder_dict(
+                            folder_name=p_title,
+                            folder_path=f"Part{pidx}:",
+                            parent_path=".",
+                            file_count=0,
+                            node_type="partition",
+                            extra=pm,
+                        ))
+                for vm in vss_meta:
+                    vidx = vm["vss_index"]
+                    ct_lbl = f" ({vm['creation_time']})" if vm.get("creation_time") else ""
+                    folders.append(_make_tree_folder_dict(
+                        folder_name=f"VSS #{vidx}{ct_lbl}",
+                        folder_path=f"VSS #{vidx}",
+                        parent_path=".",
+                        file_count=vm.get("files_staged", 0),
+                        node_type="vss",
+                        extra=vm,
+                    ))
+                if carved_cnt > 0:
+                    folders.append(_make_tree_folder_dict(
+                        folder_name=f"Carved Files ({carved_cnt})",
+                        folder_path="Carved Files",
+                        parent_path=".",
+                        file_count=carved_cnt,
+                        node_type="carved",
+                    ))
+                if len(partitions_meta) > 1 and "vfs_files" in tables:
+                    return {
+                        "case_id": case_id,
+                        "folders": folders,
+                        "items": folders,
+                        "nodes": folders,
+                        "total_folders": len(folders),
+                        "partitions": partitions_meta,
+                        "shadow_copies": vss_meta,
+                        "carved_files_count": carved_cnt,
+                    }
 
-        def _qualify_child_path(child_name: str) -> Tuple[str, str]:
-            if path_prefix != ".":
-                pp = path_prefix if norm_rel == "." else f"{path_prefix}\\{norm_rel[2:]}"
-                return (f"{pp}\\{child_name}", pp)
-            pp = norm_rel
-            return (f".\\{child_name}" if pp == "." else f"{pp}\\{child_name}", pp)
+            norm_rel = inner_rel if kind in ("part", "vss", "folder") else "."
+            path_prefix = f"Part{eff_part}:" if eff_part is not None and len(partitions_meta) > 1 else (f"VSS #{eff_vss}" if eff_vss is not None else ".")
 
-        # 1. Check vfs_files first
-        if "vfs_files" in tables:
-            vf_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_files');").fetchall()}
-            p_col = "part_index" if "part_index" in vf_cols else ("partition_index" if "partition_index" in vf_cols else None)
-            dir_expr = _sql_coalesce_present_cols(vf_cols, ["is_dir", "is_directory"], "FALSE")
-            fn_expr = _sql_coalesce_present_cols(vf_cols, ["file_name", "name"], "''")
-            parent_expr = _sql_coalesce_present_cols(vf_cols, ["parent_path"], "''")
-            alloc_parts: List[str] = []
-            if "is_allocated" in vf_cols:
-                alloc_parts.append("is_allocated")
-            if "is_deleted" in vf_cols:
-                alloc_parts.append("NOT COALESCE(is_deleted, FALSE)")
-            alloc_expr = f"COALESCE({', '.join(alloc_parts)}, TRUE)" if alloc_parts else "TRUE"
-            ent_parts: List[str] = []
-            if "mft_entry" in vf_cols:
-                ent_parts.append("TRY_CAST(mft_entry AS BIGINT)")
-            if "inode" in vf_cols:
-                ent_parts.append("TRY_CAST(inode AS BIGINT)")
-            ent_expr = f"COALESCE({', '.join(ent_parts)}, 0)" if ent_parts else "0"
+            def _qualify_child_path(child_name: str) -> Tuple[str, str]:
+                if path_prefix != ".":
+                    pp = path_prefix if norm_rel == "." else f"{path_prefix}\\{norm_rel[2:]}"
+                    return (f"{pp}\\{child_name}", pp)
+                pp = norm_rel
+                return (f".\\{child_name}" if pp == "." else f"{pp}\\{child_name}", pp)
 
-            slash_parent = "/" if norm_rel == "." else ("/" + norm_rel[2:].replace("\\", "/"))
-            bslash_parent = norm_rel
-            bare_parent = bslash_parent[2:] if bslash_parent.startswith(".\\") else bslash_parent
-            v_clauses = [
-                f"{dir_expr} = TRUE",
-                f"COALESCE({fn_expr}, '') NOT IN ('', '.', '..')",
-                f"NOT (COALESCE({parent_expr}, '') IN ('/', '\\', '.', '') AND regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$'))",
-            ]
-            v_params: List[Any] = []
-            if "vss_store_index" in vf_cols:
-                if eff_vss is not None:
-                    v_clauses.append("vss_store_index = ?")
-                    v_params.append(int(eff_vss))
+            # 1. Check vfs_files first
+            if "vfs_files" in tables:
+                vf_cols = {r[1] for r in cur.execute("PRAGMA table_info('vfs_files');").fetchall()}
+                p_col = "part_index" if "part_index" in vf_cols else ("partition_index" if "partition_index" in vf_cols else None)
+                dir_expr = _sql_coalesce_present_cols(vf_cols, ["is_dir", "is_directory"], "FALSE")
+                fn_expr = _sql_coalesce_present_cols(vf_cols, ["file_name", "name"], "''")
+                parent_expr = _sql_coalesce_present_cols(vf_cols, ["parent_path"], "''")
+                alloc_parts: List[str] = []
+                if "is_allocated" in vf_cols:
+                    alloc_parts.append("is_allocated")
+                if "is_deleted" in vf_cols:
+                    alloc_parts.append("NOT COALESCE(is_deleted, FALSE)")
+                alloc_expr = f"COALESCE({', '.join(alloc_parts)}, TRUE)" if alloc_parts else "TRUE"
+                ent_parts: List[str] = []
+                if "mft_entry" in vf_cols:
+                    ent_parts.append("TRY_CAST(mft_entry AS BIGINT)")
+                if "inode" in vf_cols:
+                    ent_parts.append("TRY_CAST(inode AS BIGINT)")
+                ent_expr = f"COALESCE({', '.join(ent_parts)}, 0)" if ent_parts else "0"
+
+                slash_parent = "/" if norm_rel == "." else ("/" + norm_rel[2:].replace("\\", "/"))
+                bslash_parent = norm_rel
+                bare_parent = bslash_parent[2:] if bslash_parent.startswith(".\\") else bslash_parent
+                v_clauses = [
+                    f"{dir_expr} = TRUE",
+                    f"COALESCE({fn_expr}, '') NOT IN ('', '.', '..')",
+                    f"NOT (COALESCE({parent_expr}, '') IN ('/', '\\', '.', '') AND regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$'))",
+                ]
+                v_params: List[Any] = []
+                if "vss_store_index" in vf_cols:
+                    if eff_vss is not None:
+                        v_clauses.append("vss_store_index = ?")
+                        v_params.append(int(eff_vss))
+                    else:
+                        v_clauses.append("vss_store_index IS NULL")
+                        if eff_part is None and p_col:
+                            v_clauses.append(f"COALESCE(TRY_CAST({p_col} AS INTEGER), 0) >= 0")
+                        if norm_rel == ".":
+                            v_clauses.append(f"NOT regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$')")
                 else:
-                    v_clauses.append("vss_store_index IS NULL")
-                    if eff_part is None and p_col:
-                        v_clauses.append(f"COALESCE(TRY_CAST({p_col} AS INTEGER), 0) >= 0")
-                    if norm_rel == ".":
-                        v_clauses.append(f"NOT regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$')")
-            else:
-                if eff_vss is not None:
-                    if p_col:
-                        v_clauses.append(f"TRY_CAST({p_col} AS INTEGER) = ?")
-                        v_params.append(-int(eff_vss))
+                    if eff_vss is not None:
+                        if p_col:
+                            v_clauses.append(f"TRY_CAST({p_col} AS INTEGER) = ?")
+                            v_params.append(-int(eff_vss))
+                    else:
+                        if eff_part is None and p_col:
+                            v_clauses.append(f"COALESCE(TRY_CAST({p_col} AS INTEGER), 0) >= 0")
+                        if norm_rel == ".":
+                            v_clauses.append(f"NOT regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$')")
+                if eff_part is not None and p_col:
+                    v_clauses.append(f"TRY_CAST({p_col} AS INTEGER) = ?")
+                    v_params.append(int(eff_part))
+
+                parent_cands = [slash_parent, bslash_parent, bare_parent]
+                if norm_rel == ".":
+                    parent_cands.extend(["", "\\"])
                 else:
-                    if eff_part is None and p_col:
-                        v_clauses.append(f"COALESCE(TRY_CAST({p_col} AS INTEGER), 0) >= 0")
-                    if norm_rel == ".":
-                        v_clauses.append(f"NOT regexp_matches(COALESCE({fn_expr}, ''), '(?i)^VSS_[0-9]+$')")
-            if eff_part is not None and p_col:
-                v_clauses.append(f"TRY_CAST({p_col} AS INTEGER) = ?")
-                v_params.append(int(eff_part))
+                    parent_cands.append("\\" + bare_parent)
+                if eff_vss is not None:
+                    v_slash = f"/VSS_{int(eff_vss)}" if norm_rel == "." else f"/VSS_{int(eff_vss)}/" + norm_rel[2:].replace("\\", "/")
+                    v_bslash = f"\\VSS_{int(eff_vss)}" if norm_rel == "." else f"\\VSS_{int(eff_vss)}\\" + norm_rel[2:]
+                    parent_cands.extend([v_slash, v_bslash])
+                p_phs = ", ".join(["?"] * len(parent_cands))
+                v_clauses.append(f"COALESCE({parent_expr}, '') IN ({p_phs})")
+                v_params.extend(parent_cands)
 
-            parent_cands = [slash_parent, bslash_parent, bare_parent]
-            if norm_rel == ".":
-                parent_cands.extend(["", "\\"])
-            else:
-                parent_cands.append("\\" + bare_parent)
-            if eff_vss is not None:
-                v_slash = f"/VSS_{int(eff_vss)}" if norm_rel == "." else f"/VSS_{int(eff_vss)}/" + norm_rel[2:].replace("\\", "/")
-                v_bslash = f"\\VSS_{int(eff_vss)}" if norm_rel == "." else f"\\VSS_{int(eff_vss)}\\" + norm_rel[2:]
-                parent_cands.extend([v_slash, v_bslash])
-            p_phs = ", ".join(["?"] * len(parent_cands))
-            v_clauses.append(f"COALESCE({parent_expr}, '') IN ({p_phs})")
-            v_params.extend(parent_cands)
+                vf_rows = cur.execute(
+                    f"SELECT {fn_expr}, {ent_expr}, {alloc_expr} FROM vfs_files WHERE {' AND '.join(v_clauses)} ORDER BY 1 ASC;",
+                    v_params,
+                ).fetchall()
+                for fn, ent, in_use in vf_rows:
+                    low_fn = str(fn).lower()
+                    if low_fn in seen_names:
+                        continue
+                    seen_names.add(low_fn)
+                    fp, pp = _qualify_child_path(str(fn))
+                    folders.append(_make_tree_folder_dict(str(fn), fp, pp, in_use=bool(in_use), mft_entry=int(ent or 0), extra={"part_index": eff_part, "vss_index": eff_vss}))
 
-            vf_rows = cur.execute(
-                f"SELECT {fn_expr}, {ent_expr}, {alloc_expr} FROM vfs_files WHERE {' AND '.join(v_clauses)} ORDER BY 1 ASC;",
-                v_params,
-            ).fetchall()
-            for fn, ent, in_use in vf_rows:
-                low_fn = str(fn).lower()
-                if low_fn in seen_names:
-                    continue
-                seen_names.add(low_fn)
-                fp, pp = _qualify_child_path(str(fn))
-                folders.append(_make_tree_folder_dict(str(fn), fp, pp, in_use=bool(in_use), mft_entry=int(ent or 0), extra={"part_index": eff_part, "vss_index": eff_vss}))
+            # 2. Check raw_mft (for primary volume when not browsing a specific VSS store)
+            if eff_vss is None and (eff_part in (None, 0) or not partitions_meta) and "raw_mft" in tables:
+                mft_rows = cur.execute(
+                    """
+                    SELECT
+                        FileName,
+                        COALESCE(TRY_CAST(EntryNumber AS BIGINT), 0),
+                        COALESCE(TRY_CAST(SequenceNumber AS BIGINT), 0),
+                        COALESCE(InUse, TRUE)
+                    FROM raw_mft
+                    WHERE ParentPath = ?
+                      AND COALESCE(IsDirectory, FALSE) = TRUE
+                      AND FileName NOT IN ('.', '..')
+                      AND NOT regexp_matches(COALESCE(FileName, ''), '^__[A-Z]+[0-9]+__$')
+                    ORDER BY FileName ASC;
+                    """,
+                    [norm_rel],
+                ).fetchall()
+                pending_mft: List[Tuple[str, int, int, bool, str]] = []
+                for fn, ent, seq, in_use in mft_rows:
+                    low_fn = str(fn).lower()
+                    if low_fn in seen_names:
+                        continue
+                    seen_names.add(low_fn)
+                    child_mft_parent = f".\\{fn}" if norm_rel == "." else f"{norm_rel}\\{fn}"
+                    pending_mft.append((str(fn), int(ent or 0), int(seq or 0), bool(in_use), child_mft_parent))
 
-        # 2. Check raw_mft (for primary volume when not browsing a specific VSS store)
-        if eff_vss is None and (eff_part in (None, 0) or not partitions_meta) and "raw_mft" in tables:
-            mft_rows = cur.execute(
-                """
-                SELECT
-                    FileName,
-                    COALESCE(TRY_CAST(EntryNumber AS BIGINT), 0),
-                    COALESCE(TRY_CAST(SequenceNumber AS BIGINT), 0),
-                    COALESCE(InUse, TRUE)
-                FROM raw_mft
-                WHERE ParentPath = ?
-                  AND COALESCE(IsDirectory, FALSE) = TRUE
-                  AND FileName NOT IN ('.', '..')
-                  AND NOT regexp_matches(COALESCE(FileName, ''), '^__[A-Z]+[0-9]+__$')
-                ORDER BY FileName ASC;
-                """,
-                [norm_rel],
-            ).fetchall()
-            for fn, ent, seq, in_use in mft_rows:
-                low_fn = str(fn).lower()
-                if low_fn in seen_names:
-                    continue
-                seen_names.add(low_fn)
-                child_mft_parent = f".\\{fn}" if norm_rel == "." else f"{norm_rel}\\{fn}"
-                sub_cnt = cur.execute(
-                    "SELECT COUNT(*) FROM raw_mft WHERE ParentPath = ? AND FileName NOT IN ('.', '..');",
-                    [child_mft_parent],
-                ).fetchone()[0]
-                fp, pp = _qualify_child_path(str(fn))
-                folders.append(_make_tree_folder_dict(
-                    str(fn), fp, pp, file_count=int(sub_cnt or 0), in_use=bool(in_use), mft_entry=int(ent or 0), seq_num=int(seq or 0)
-                ))
+                # Single grouped query per 1000 children instead of N+1 COUNT(*) queries
+                child_counts: Dict[str, int] = {}
+                if pending_mft:
+                    all_child_parents = [p[4] for p in pending_mft]
+                    chunk_size = 1000
+                    for i in range(0, len(all_child_parents), chunk_size):
+                        chunk = all_child_parents[i : i + chunk_size]
+                        phs = ", ".join(["?"] * len(chunk))
+                        for pp_val, cnt_val in cur.execute(
+                            f"SELECT ParentPath, COUNT(*) FROM raw_mft WHERE ParentPath IN ({phs}) AND FileName NOT IN ('.', '..') GROUP BY ParentPath;",
+                            chunk,
+                        ).fetchall():
+                            if pp_val is not None:
+                                child_counts[str(pp_val)] = int(cnt_val or 0)
 
-        # 3. Staged directory fallback (VSS staging or folder triage cases without MFT)
-        disk_base: Optional[Path] = None
-        if eff_vss is not None and staging_dir and staging_dir.is_dir():
-            for cand_vss in (
-                staging_dir / "VSS" / f"VSS_{eff_vss}",
-                staging_dir / "VSS" / f"vss_{eff_vss}",
-                staging_dir / f"VSS_{eff_vss}",
-                staging_dir / f"vss_{eff_vss}",
-            ):
-                if cand_vss.is_dir():
-                    disk_base = cand_vss
-                    break
-        elif not seen_names and staging_dir and staging_dir.is_dir():
-            cand_part = (staging_dir / f"Part{eff_part}") if eff_part is not None else staging_dir
-            disk_base = cand_part if cand_part.is_dir() else staging_dir
+                for fn, ent, seq, in_use, child_mft_parent in pending_mft:
+                    fp, pp = _qualify_child_path(fn)
+                    folders.append(_make_tree_folder_dict(
+                        fn,
+                        fp,
+                        pp,
+                        file_count=child_counts.get(child_mft_parent, 0),
+                        in_use=in_use,
+                        mft_entry=ent,
+                        seq_num=seq,
+                    ))
 
-        if disk_base and disk_base.is_dir():
-            target_disk = disk_base if norm_rel == "." else (disk_base / norm_rel[2:])
-            try:
-                resolved_target = target_disk.resolve()
-                if resolved_target.is_dir() and resolved_target.is_relative_to(disk_base.resolve()):
-                    for child in sorted(resolved_target.iterdir(), key=lambda x: x.name.lower()):
-                        if child.is_dir():
-                            if eff_vss is None and norm_rel == "." and child.name.upper() == "VSS":
-                                continue
-                            low_fn = child.name.lower()
-                            if low_fn in seen_names:
-                                continue
-                            seen_names.add(low_fn)
-                            cnt = sum(1 for _ in child.iterdir()) if child.is_dir() else 0
-                            fp, pp = _qualify_child_path(child.name)
-                            folders.append(_make_tree_folder_dict(child.name, fp, pp, file_count=cnt, extra={"part_index": eff_part, "vss_index": eff_vss}))
-            except OSError:
-                pass
+            # 3. Staged directory fallback (VSS staging or folder triage cases without MFT)
+            disk_base: Optional[Path] = None
+            if eff_vss is not None and staging_dir and staging_dir.is_dir():
+                for cand_vss in (
+                    staging_dir / "VSS" / f"VSS_{eff_vss}",
+                    staging_dir / "VSS" / f"vss_{eff_vss}",
+                    staging_dir / f"VSS_{eff_vss}",
+                    staging_dir / f"vss_{eff_vss}",
+                ):
+                    if cand_vss.is_dir():
+                        disk_base = cand_vss
+                        break
+            elif not seen_names and staging_dir and staging_dir.is_dir():
+                cand_part = (staging_dir / f"Part{eff_part}") if eff_part is not None else staging_dir
+                disk_base = cand_part if cand_part.is_dir() else staging_dir
 
-        return {
-            "case_id": case_id,
-            "folders": folders,
-            "items": folders,
-            "nodes": folders,
-            "total_folders": len(folders),
-            "partitions": partitions_meta,
-            "shadow_copies": vss_meta,
-            "carved_files_count": carved_cnt,
-        }
+            if disk_base and disk_base.is_dir():
+                target_disk = disk_base if norm_rel == "." else (disk_base / norm_rel[2:])
+                try:
+                    resolved_target = target_disk.resolve()
+                    if resolved_target.is_dir() and resolved_target.is_relative_to(disk_base.resolve()):
+                        for child in sorted(resolved_target.iterdir(), key=lambda x: x.name.lower()):
+                            if child.is_dir():
+                                if eff_vss is None and norm_rel == "." and child.name.upper() == "VSS":
+                                    continue
+                                low_fn = child.name.lower()
+                                if low_fn in seen_names:
+                                    continue
+                                seen_names.add(low_fn)
+                                cnt = sum(1 for _ in child.iterdir()) if child.is_dir() else 0
+                                fp, pp = _qualify_child_path(child.name)
+                                folders.append(_make_tree_folder_dict(child.name, fp, pp, file_count=cnt, extra={"part_index": eff_part, "vss_index": eff_vss}))
+                except OSError:
+                    pass
+
+            return {
+                "case_id": case_id,
+                "folders": folders,
+                "items": folders,
+                "nodes": folders,
+                "total_folders": len(folders),
+                "partitions": partitions_meta,
+                "shadow_copies": vss_meta,
+                "carved_files_count": carved_cnt,
+            }
+
+    return query_cache.cached(
+        case_id,
+        f"fs_tree:{raw_parent}|{eff_part}|{eff_vss}",
+        _compute_fs_tree,
+        persist=False,
+        bypass=bypass,
+    )
 
 
 def _build_file_item_dict(
@@ -5930,17 +6138,12 @@ def get_filesystem_files(
     dt_to = normalize_utc_bound(date_to or end_time, is_end=True)
     desc_flag = str(sort_dir or "asc").strip().upper() == "DESC"
 
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cur = conn.cursor()
-        tables = {
-            r[0]
-            for r in cur.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema='main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cur:
+        tables = set(query_cache.get_table_types_map(case_id, cur, bypass=bypass).keys())
         if "raw_mft" in tables:
-            _clean_legacy_synthetic_mft(cur)
+            _clean_legacy_synthetic_mft(cur, case_id=case_id)
 
         case_dir = get_case_dir(case_id, create_if_missing=False)
         staging_dir = (case_dir / "staging").resolve() if case_dir.is_dir() else None
@@ -6533,21 +6736,17 @@ def create_bookmark(case_id: str, payload: BookmarkCreateRequest) -> Dict[str, A
 
         cols = ["bookmark_id", "source_table", "source_row_id", "tag_name", "examiner_notes", "created_at"]
         res = {"status": "SUCCESS", "bookmark": dict(zip(cols, [serialize_db_value(v) for v in created_row]))}
+        query_cache.invalidate(case_id)
         _release_transient_rw_if_idle(case_id, was_rw)
         return res
 
 
 @app.get("/api/cases/{case_id}/bookmarks", summary="List examiner bookmarks")
 def list_bookmarks(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "bookmarks" not in tables:
             return {"case_id": case_id, "bookmarks": [], "total_bookmarks": 0}
         bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
@@ -6567,15 +6766,10 @@ def list_bookmarks(case_id: str) -> Dict[str, Any]:
 
 @app.get("/api/cases/{case_id}/tags", summary="List distinct bookmark tags and counts")
 def list_case_tags(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "bookmarks" not in tables:
             return {"case_id": case_id, "tags": [], "total_tags": 0}
         bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
@@ -6602,6 +6796,7 @@ def delete_bookmark(case_id: str, bookmark_id: str) -> Dict[str, Any]:
         cursor = conn.cursor()
         _ensure_bookmarks_table_canonical(cursor)
         cursor.execute("DELETE FROM bookmarks WHERE bookmark_id = ?;", [bookmark_id])
+        query_cache.invalidate(case_id)
         _release_transient_rw_if_idle(case_id, was_rw)
     return {"status": "SUCCESS", "bookmark_id": bookmark_id}
 
@@ -6628,6 +6823,7 @@ def delete_bookmark_by_row(
                 "DELETE FROM bookmarks WHERE source_table = ? AND source_row_id = ?;",
                 [source_table, source_row_id],
             )
+        query_cache.invalidate(case_id)
         _release_transient_rw_if_idle(case_id, was_rw)
     return {"status": "SUCCESS", "source_table": source_table, "source_row_id": source_row_id}
 
@@ -6637,18 +6833,11 @@ def delete_bookmark_by_row(
 # ---------------------------------------------------------------------------
 @app.get("/api/cases/{case_id}/keywords", summary="List all case keywords and hit counts")
 def get_case_keywords(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        ensure_case_exists(case_id, auto_create=False)
+    _require_case_db(case_id)
     _deduplicate_keyword_hits_in_db(case_id)
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "case_keywords" not in tables:
             return {"case_id": case_id, "keywords": [], "total_keywords": 0}
         kw_cols = {r[1] for r in cursor.execute("PRAGMA table_info('case_keywords');").fetchall()}
@@ -6680,18 +6869,11 @@ def get_case_keyword_hits(
     limit: int = Query(500, ge=1, le=50000),
     offset: int = Query(0, ge=0),
 ) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        ensure_case_exists(case_id, auto_create=False)
+    _require_case_db(case_id)
     _deduplicate_keyword_hits_in_db(case_id)
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables_set = {
-            r[0]
-            for r in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    bypass = case_id in _running_cases
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_set = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         for cand_tbl in ("view_keyword_hits", "parsed_keyword_hits"):
             if cand_tbl not in tables_set:
                 continue
@@ -6737,6 +6919,7 @@ def add_case_keywords(case_id: str, payload: KeywordAddRequest) -> Dict[str, Any
         cursor = conn.cursor()
         _upsert_case_keywords(cursor, specs)
     _scan_keywords_safe(case_id)
+    query_cache.invalidate(case_id)
     with DuckDBManager.get_lock(case_id):
         _release_transient_rw_if_idle(case_id, was_rw)
     return get_case_keywords(case_id)
@@ -6790,6 +6973,7 @@ async def upload_case_keywords(
         cursor = conn.cursor()
         _upsert_case_keywords(cursor, specs)
     _scan_keywords_safe(case_id)
+    query_cache.invalidate(case_id)
     with DuckDBManager.get_lock(case_id):
         _release_transient_rw_if_idle(case_id, was_rw)
     return get_case_keywords(case_id)
@@ -6801,6 +6985,7 @@ def trigger_case_keyword_scan(case_id: str) -> Dict[str, Any]:
     with DuckDBManager.get_lock(case_id):
         ensure_case_exists(case_id, auto_create=False, read_only=False)
     scan_res = _scan_keywords_safe(case_id)
+    query_cache.invalidate(case_id)
     with DuckDBManager.get_lock(case_id):
         _release_transient_rw_if_idle(case_id, was_rw)
     kw_state = get_case_keywords(case_id)
@@ -6822,6 +7007,7 @@ def delete_case_keyword(case_id: str, keyword_id: str) -> Dict[str, Any]:
         _ensure_case_keywords_columns(cursor)
         cursor.execute("DELETE FROM case_keywords WHERE keyword_id = ?;", [keyword_id])
     _scan_keywords_safe(case_id)
+    query_cache.invalidate(case_id)
     with DuckDBManager.get_lock(case_id):
         _release_transient_rw_if_idle(case_id, was_rw)
     return {"status": "SUCCESS", "case_id": case_id, "keyword_id": keyword_id}
@@ -7667,56 +7853,174 @@ def delete_event_profile_endpoint(profile_id: str) -> Dict[str, Any]:
 
 @app.get("/api/cases/{case_id}/evtx/profiles")
 def get_evtx_profiles(case_id: str) -> Dict[str, Any]:
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
     profiles = load_event_profiles()
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables_found = [
-            row[0]
-            for row in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        ]
-        if "raw_evtx" not in tables_found:
-            return {"case_id": case_id, "total_evtx_count": 0, "profiles": [], "files": []}
+    profiles_sig = hashlib.sha1(
+        json.dumps(
+            [(p.get("id"), p.get("sql"), p.get("event_ids"), p.get("channels"), p.get("keywords")) for p in profiles],
+            default=str,
+        ).encode("utf-8", errors="ignore")
+    ).hexdigest()[:12]
 
-        total_evtx = cursor.execute("SELECT COUNT(*) FROM raw_evtx;").fetchone()[0]
-        profiles_out = []
-        for p in profiles:
+    def _compute_evtx_profiles() -> Dict[str, Any]:
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            tables_found = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
+            if "raw_evtx" not in tables_found:
+                return {"case_id": case_id, "total_evtx_count": 0, "profiles": [], "files": []}
+
+            # Two-tier profile aggregation:
+            # Tier 1: GROUP BY (EventId, Channel, Provider) once -> evaluate simple profiles in-memory via DuckDB
+            # Tier 2: Row-level profiles (e.g. COLUMNS/concat_ws/un-grouped cols) evaluated in parallel read cursors
+            total_evtx = 0
+            counts_by_idx: List[int] = [0] * len(profiles)
+            profile_conds: List[Tuple[int, str]] = []
+            for idx, p in enumerate(profiles):
+                try:
+                    profile_conds.append((idx, build_profile_sql(p)))
+                except Exception:
+                    pass
+
+            two_tier_ok = False
+            mem = None
             try:
-                sql_cond = build_profile_sql(p)
-                cnt = cursor.execute(f"SELECT COUNT(*) FROM raw_evtx WHERE {sql_cond};").fetchone()[0]
+                evtx_cols, _, _, _ = query_cache.table_meta(case_id, "raw_evtx", cursor, bypass=bypass)
+                col_by_lower = {c.lower(): c for c in evtx_cols}
+                grp_cols = [col_by_lower[k] for k in ("eventid", "channel", "provider") if k in col_by_lower]
+                if grp_cols:
+                    sel_cols = ", ".join(f'"{c}"' for c in grp_cols)
+                    grp_q = f"SELECT {sel_cols}, COUNT(*) AS __cnt FROM raw_evtx GROUP BY ALL;"
+                    cur_res = cursor.execute(grp_q)
+                    try:
+                        arrow_tbl = cur_res.fetch_arrow_table()
+                    except Exception:
+                        try:
+                            arrow_tbl = cur_res.arrow()
+                        except Exception:
+                            arrow_tbl = cur_res.fetchdf()
+
+                    mem = duckdb.connect(":memory:")
+                    mem.register("raw_evtx", arrow_tbl)
+                    total_evtx = int(mem.execute("SELECT COALESCE(SUM(__cnt), 0) FROM raw_evtx;").fetchone()[0] or 0)
+
+                    row_level_conds: List[Tuple[int, str]] = []
+                    _row_level_re = re.compile(r"COLUMNS\s*\(|\*|concat_ws|columns\(", re.I)
+                    for p_idx, cond in profile_conds:
+                        if _row_level_re.search(cond):
+                            row_level_conds.append((p_idx, cond))
+                            continue
+                        try:
+                            cnt_val = mem.execute(
+                                f"SELECT COALESCE(SUM(__cnt), 0) FROM raw_evtx WHERE ({cond});"
+                            ).fetchone()[0]
+                            counts_by_idx[p_idx] = int(cnt_val or 0)
+                        except Exception:
+                            row_level_conds.append((p_idx, cond))
+
+                    if row_level_conds:
+                        def _eval_row_level(item: Tuple[int, str]) -> Tuple[int, int]:
+                            p_idx, cond = item
+                            with DuckDBManager.read_cursor(case_id) as rcur:
+                                val = rcur.execute(
+                                    f"SELECT COUNT(*) FROM raw_evtx WHERE ({cond});"
+                                ).fetchone()[0]
+                                return p_idx, int(val or 0)
+
+                        try:
+                            n_workers = min(4, len(row_level_conds))
+                            if n_workers > 1:
+                                with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                                    futs = [(p_idx, cond, pool.submit(_eval_row_level, (p_idx, cond))) for p_idx, cond in row_level_conds]
+                                    for p_idx, cond, fut in futs:
+                                        try:
+                                            _, cnt_val = fut.result()
+                                            counts_by_idx[p_idx] = cnt_val
+                                        except Exception:
+                                            try:
+                                                counts_by_idx[p_idx] = int(
+                                                    cursor.execute(f"SELECT COUNT(*) FROM raw_evtx WHERE ({cond});").fetchone()[0] or 0
+                                                )
+                                            except Exception:
+                                                counts_by_idx[p_idx] = 0
+                            else:
+                                for p_idx, cond in row_level_conds:
+                                    try:
+                                        counts_by_idx[p_idx] = int(
+                                            cursor.execute(f"SELECT COUNT(*) FROM raw_evtx WHERE ({cond});").fetchone()[0] or 0
+                                        )
+                                    except Exception:
+                                        counts_by_idx[p_idx] = 0
+                        except Exception:
+                            for p_idx, cond in row_level_conds:
+                                try:
+                                    counts_by_idx[p_idx] = int(
+                                        cursor.execute(f"SELECT COUNT(*) FROM raw_evtx WHERE ({cond});").fetchone()[0] or 0
+                                    )
+                                except Exception:
+                                    counts_by_idx[p_idx] = 0
+
+                    two_tier_ok = True
             except Exception:
-                cnt = 0
-            profiles_out.append({
-                "id": p.get("id"),
-                "name": p.get("name"),
-                "description": p.get("description"),
-                "badge_color": p.get("badge_color", "indigo"),
-                "hit_count": cnt,
-            })
+                two_tier_ok = False
+            finally:
+                if mem is not None:
+                    try:
+                        mem.close()
+                    except Exception:
+                        pass
 
-        files_out = []
-        try:
-            raw_files = cursor.execute("""
-                SELECT SourceFile, regexp_extract(SourceFile, '([^\\\\/]+)$', 1) as fname, Channel, COUNT(*) as cnt
-                FROM raw_evtx
-                GROUP BY SourceFile, fname, Channel
-                ORDER BY cnt DESC;
-            """).fetchall()
-            for sf, fn, ch, c in raw_files:
-                clean_title = fn.replace("%4", "/").replace(".evtx", "") if fn else "Unknown"
-                files_out.append({
-                    "source_file": sf,
-                    "file_name": fn,
-                    "display_name": clean_title,
-                    "channel": ch or clean_title,
-                    "row_count": c,
-                })
-        except Exception:
-            pass
+            if not two_tier_ok:
+                total_evtx = int(cursor.execute("SELECT COUNT(*) FROM raw_evtx;").fetchone()[0] or 0)
+                for idx, p in enumerate(profiles):
+                    try:
+                        sql_cond = build_profile_sql(p)
+                        counts_by_idx[idx] = int(
+                            cursor.execute(f"SELECT COUNT(*) FROM raw_evtx WHERE {sql_cond};").fetchone()[0] or 0
+                        )
+                    except Exception:
+                        counts_by_idx[idx] = 0
 
-        return {"case_id": case_id, "total_evtx_count": total_evtx, "profiles": profiles_out, "files": files_out}
+            profiles_out = [
+                {
+                    "id": p.get("id"),
+                    "name": p.get("name"),
+                    "description": p.get("description"),
+                    "badge_color": p.get("badge_color", "indigo"),
+                    "hit_count": counts_by_idx[idx],
+                }
+                for idx, p in enumerate(profiles)
+            ]
+
+            files_out = []
+            try:
+                raw_files = cursor.execute("""
+                    SELECT SourceFile, Channel, COUNT(*) AS cnt
+                    FROM raw_evtx
+                    GROUP BY 1, 2
+                    ORDER BY cnt DESC;
+                """).fetchall()
+                for sf, ch, c in raw_files:
+                    fn = re.split(r"[\\/]", sf or "")[-1] if sf else ""
+                    clean_title = fn.replace("%4", "/").replace(".evtx", "") if fn else "Unknown"
+                    files_out.append({
+                        "source_file": sf,
+                        "file_name": fn,
+                        "display_name": clean_title,
+                        "channel": ch or clean_title,
+                        "row_count": c,
+                    })
+            except Exception:
+                pass
+
+            return {"case_id": case_id, "total_evtx_count": total_evtx, "profiles": profiles_out, "files": files_out}
+
+    return query_cache.cached(
+        case_id,
+        f"evtx_profiles:{profiles_sig}",
+        _compute_evtx_profiles,
+        persist=True,
+        bypass=bypass,
+    )
 
 
 @app.get("/api/cases/{case_id}/evtx/rows")
@@ -7741,25 +8045,19 @@ def get_evtx_rows(
     sort_col: str = Query("TimeCreated"),
     sort_dir: Literal["ASC", "DESC", "asc", "desc"] = Query("DESC"),
 ) -> Dict[str, Any]:
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
     kw_terms = parse_list_param(keywords)
     tag_terms = parse_list_param(tags)
     dt_from = normalize_utc_bound(date_from or start_time, is_end=False)
     dt_to = normalize_utc_bound(date_to or end_time, is_end=True)
 
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-        tables_found = {
-            row[0]
-            for row in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_found = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
         if "raw_evtx" not in tables_found:
             return {"case_id": case_id, "columns": [], "rows": [], "total_count": 0, "filtered_count": 0, "limit": limit, "offset": offset}
 
-        cols_info = cursor.execute("DESCRIBE raw_evtx;").fetchall()
-        col_names = [c[0] for c in cols_info]
+        col_names, col_types, total_count, _is_view = query_cache.table_meta(case_id, cursor, "raw_evtx", bypass=bypass)
         where_clauses: List[str] = []
         params: List[Any] = []
 
@@ -7785,7 +8083,11 @@ def get_evtx_rows(
                 where_clauses.append("(COALESCE(Channel, '') ILIKE ? ESCAPE '\\' OR COALESCE(Channel, '') ILIKE ? ESCAPE '\\')")
                 params.extend([f"%{escape_ilike(fn_no_ext)}%", f"%{escape_ilike(fn_dec)}%"])
         if event_id is not None:
-            where_clauses.append("TRY_CAST(EventId AS BIGINT) = ?")
+            eid_type = col_types.get("eventid", "").upper()
+            if "INT" in eid_type:
+                where_clauses.append("EventId = ?")
+            else:
+                where_clauses.append("TRY_CAST(EventId AS BIGINT) = ?")
             params.append(int(event_id))
         if level and level.strip():
             where_clauses.append("COALESCE(Level, '') ILIKE ? ESCAPE '\\'")
@@ -7806,42 +8108,66 @@ def get_evtx_rows(
 
         search_cols = [c for c in ["MapDescription", "PayloadData1", "PayloadData2", "PayloadData3", "PayloadData4", "PayloadData5", "PayloadData6", "Payload", "ExecutableInfo", "UserName", "Computer", "Provider", "Channel", "SourceFile"] if c in col_names]
         if search and search.strip() and search_cols:
-            s_term = f"%{escape_ilike(search.strip())}%"
-            where_clauses.append("(" + " OR ".join([f"CAST({col} AS VARCHAR) ILIKE ? ESCAPE '\\'" for col in search_cols]) + ")")
-            params.extend([s_term] * len(search_cols))
+            s_sql, s_params = query_cache.build_smart_search_clauses(search_cols, col_types, search, escape_ilike)
+            if s_sql:
+                where_clauses.append(s_sql)
+                params.extend(s_params)
         if kw_terms and search_cols:
             kw_ors: List[str] = []
             for kw in kw_terms:
-                k_term = f"%{escape_ilike(kw)}%"
-                kw_ors.append("(" + " OR ".join([f"CAST({col} AS VARCHAR) ILIKE ? ESCAPE '\\'" for col in search_cols]) + ")")
-                params.extend([k_term] * len(search_cols))
-            where_clauses.append("(" + " OR ".join(kw_ors) + ")")
+                k_sql, k_params = query_cache.build_smart_search_clauses(search_cols, col_types, kw, escape_ilike)
+                if k_sql:
+                    kw_ors.append(k_sql)
+                    params.extend(k_params)
+            if kw_ors:
+                where_clauses.append("(" + " OR ".join(kw_ors) + ")")
 
         if (tag_terms or bookmarked_only) and "_row_id" in col_names:
-            _ensure_bookmarks_table_canonical(cursor)
-            if tag_terms:
-                ph = ", ".join(["?"] * len(tag_terms))
-                where_clauses.append(f"_row_id IN (SELECT source_row_id FROM bookmarks WHERE source_table = 'raw_evtx' AND tag_name IN ({ph}))")
-                params.extend(tag_terms)
+            if "bookmarks" not in tables_found:
+                where_clauses.append("1=0")
             else:
-                where_clauses.append("_row_id IN (SELECT source_row_id FROM bookmarks WHERE source_table = 'raw_evtx')")
+                bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
+                if "source_table" not in bm_cols:
+                    where_clauses.append("1=0")
+                elif tag_terms:
+                    ph = ", ".join(["?"] * len(tag_terms))
+                    where_clauses.append(f"_row_id IN (SELECT source_row_id FROM bookmarks WHERE source_table = 'raw_evtx' AND tag_name IN ({ph}))")
+                    params.extend(tag_terms)
+                else:
+                    where_clauses.append("_row_id IN (SELECT source_row_id FROM bookmarks WHERE source_table = 'raw_evtx')")
 
         ts_col = "TimeCreated" if "TimeCreated" in col_names else None
-        if ts_col and dt_from:
-            where_clauses.append(f"TRY_CAST({ts_col} AS TIMESTAMP) >= TRY_CAST(? AS TIMESTAMP)")
-            params.append(dt_from)
-        if ts_col and dt_to:
-            where_clauses.append(f"TRY_CAST({ts_col} AS TIMESTAMP) <= TRY_CAST(? AS TIMESTAMP)")
-            params.append(dt_to)
+        if ts_col and (dt_from or dt_to):
+            ts_type = col_types.get("timecreated", "").upper()
+            ts_lhs = ts_col if (ts_type.startswith("TIMESTAMP") or ts_type == "DATE") else f"TRY_CAST({ts_col} AS TIMESTAMP)"
+            if dt_from:
+                where_clauses.append(f"{ts_lhs} >= TRY_CAST(? AS TIMESTAMP)")
+                params.append(dt_from)
+            if dt_to:
+                where_clauses.append(f"{ts_lhs} <= TRY_CAST(? AS TIMESTAMP)")
+                params.append(dt_to)
 
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-        total_count = cursor.execute("SELECT COUNT(*) FROM raw_evtx;").fetchone()[0]
         clean_sort = sort_col if sort_col in col_names else ("TimeCreated" if "TimeCreated" in col_names else col_names[0])
         clean_dir = "DESC" if sort_dir.upper() == "DESC" else "ASC"
         try:
-            filtered_count = cursor.execute(f"SELECT COUNT(*) FROM raw_evtx {where_sql};", params).fetchone()[0]
+            if where_sql:
+                cnt_sig = hashlib.sha1(
+                    f"raw_evtx|{where_sql}|{json.dumps(params, default=str)}".encode("utf-8", errors="ignore")
+                ).hexdigest()
+                filtered_count = int(
+                    query_cache.cached(
+                        case_id,
+                        f"evtx_cnt:{cnt_sig}",
+                        lambda: int(cursor.execute(f"SELECT COUNT(*) FROM raw_evtx {where_sql};", params).fetchone()[0] or 0),
+                        persist=False,
+                        bypass=bypass,
+                    )
+                )
+            else:
+                filtered_count = total_count
             raw_rows = cursor.execute(
-                f"SELECT * FROM raw_evtx {where_sql} ORDER BY {clean_sort} {clean_dir} NULLS LAST LIMIT ? OFFSET ?;",
+                f'SELECT * FROM raw_evtx {where_sql} ORDER BY "{clean_sort}" {clean_dir} NULLS LAST LIMIT ? OFFSET ?;',
                 params + [limit, offset],
             ).fetchall()
         except duckdb.Error as exc:
@@ -7863,47 +8189,74 @@ def get_evtx_rows(
 # ---------------------------------------------------------------------------
 @app.get("/api/cases/{case_id}/malware/summary")
 def get_malware_summary(case_id: str) -> Dict[str, Any]:
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
 
-        tables_found = {
-            row[0]
-            for row in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    def _compute_malware_summary() -> Dict[str, Any]:
+        with DuckDBManager.read_cursor(case_id) as cursor:
+            tables_found = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
 
-        stinger_hits = int(cursor.execute("SELECT COUNT(*) FROM artifact_stinger_hits;").fetchone()[0] or 0) if "artifact_stinger_hits" in tables_found else 0
-        yara_matches = int(cursor.execute("SELECT COUNT(*) FROM artifact_yara_hits;").fetchone()[0] or 0) if "artifact_yara_hits" in tables_found else 0
-        total_detections = (
-            int(cursor.execute("SELECT COUNT(*) FROM view_all_malware_detections;").fetchone()[0] or 0)
-            if "view_all_malware_detections" in tables_found
-            else (stinger_hits + yara_matches)
-        )
-        heuristics_count = (
-            int(cursor.execute(
-                "SELECT COUNT(*) FROM artifact_stinger_hits WHERE detection_type ILIKE '%Heuristic%' OR detection_type ILIKE '%Threat%';"
-            ).fetchone()[0] or 0)
-            if "artifact_stinger_hits" in tables_found
-            else 0
-        )
+            stinger_hits = int(cursor.execute("SELECT COUNT(*) FROM artifact_stinger_hits;").fetchone()[0] or 0) if "artifact_stinger_hits" in tables_found else 0
+            yara_matches = int(cursor.execute("SELECT COUNT(*) FROM artifact_yara_hits;").fetchone()[0] or 0) if "artifact_yara_hits" in tables_found else 0
+            total_detections = (
+                int(cursor.execute("SELECT COUNT(*) FROM view_all_malware_detections;").fetchone()[0] or 0)
+                if "view_all_malware_detections" in tables_found
+                else (stinger_hits + yara_matches)
+            )
+            heuristics_count = (
+                int(cursor.execute(
+                    "SELECT COUNT(*) FROM artifact_stinger_hits WHERE detection_type ILIKE '%Heuristic%' OR detection_type ILIKE '%Threat%';"
+                ).fetchone()[0] or 0)
+                if "artifact_stinger_hits" in tables_found
+                else 0
+            )
 
-        stinger_bin = _cfg.find_stinger_binary()
-        rules_dir = _cfg.RULES_DIR
-        rule_files = [f.name for f in sorted(rules_dir.glob("**/*.yar*")) if f.is_file() and f.suffix.lower() in [".yar", ".yara"]] if rules_dir.exists() else []
+            stinger_bin = _cfg.find_stinger_binary()
+            rules_dir = _cfg.RULES_DIR
+            rule_paths = [f for f in sorted(rules_dir.glob("**/*.yar*")) if f.is_file() and f.suffix.lower() in [".yar", ".yara"]] if rules_dir.exists() else []
+            rule_files = [f.name for f in rule_paths]
 
-        return {
-            "case_id": case_id,
-            "total_detections": total_detections,
-            "stinger_hits": stinger_hits,
-            "yara_matches": yara_matches,
-            "heuristics_count": heuristics_count,
-            "stinger_installed": stinger_bin is not None,
-            "stinger_path": str(stinger_bin) if stinger_bin else None,
-            "yara_rules_count": len(rule_files),
-            "rule_files": rule_files,
-        }
+            yara_compiled_rules = 0
+            yara_rule_errors: List[Dict[str, str]] = []
+            try:
+                status_file = _cfg.get_case_dir(case_id) / ".yara_compile_status.json"
+                if status_file.is_file():
+                    st_data = json.loads(status_file.read_text(encoding="utf-8", errors="replace"))
+                    yara_compiled_rules = int(st_data.get("compiled_rules", 0) or 0)
+                    raw_errs = st_data.get("rule_errors", [])
+                    if isinstance(raw_errs, list):
+                        yara_rule_errors = raw_errs
+                else:
+                    from backend.orchestrator import enrichment as _enr_mod
+                    case_rules_dir = _cfg.get_case_dir(case_id) / "rules"
+                    all_rpaths = list(rule_paths)
+                    if case_rules_dir.is_dir():
+                        all_rpaths.extend(
+                            f for f in sorted(case_rules_dir.glob("**/*.yar*"))
+                            if f.is_file() and f.suffix.lower() in [".yar", ".yara"]
+                        )
+                    ok_list, errs = _enr_mod.validate_rule_files(all_rpaths)
+                    yara_compiled_rules = sum(cnt for _p, _txt, cnt in ok_list)
+                    yara_rule_errors = errs
+            except Exception:
+                yara_compiled_rules = 0
+                yara_rule_errors = []
+
+            return {
+                "case_id": case_id,
+                "total_detections": total_detections,
+                "stinger_hits": stinger_hits,
+                "yara_matches": yara_matches,
+                "heuristics_count": heuristics_count,
+                "stinger_installed": stinger_bin is not None,
+                "stinger_path": str(stinger_bin) if stinger_bin else None,
+                "yara_rules_count": len(rule_files),
+                "rule_files": rule_files,
+                "yara_compiled_rules": yara_compiled_rules,
+                "yara_rule_errors": yara_rule_errors,
+            }
+
+    return query_cache.cached(case_id, "malware_summary", _compute_malware_summary, persist=False, bypass=bypass)
 
 
 @app.get("/api/cases/{case_id}/malware/rows")
@@ -7920,27 +8273,22 @@ def get_malware_rows(
     date_to: Optional[str] = Query(None),
     start_time: Optional[str] = Query(None),
     end_time: Optional[str] = Query(None),
+    filter_scan_time: bool = Query(False),
     limit: int = Query(500, ge=1, le=50000),
     offset: int = Query(0, ge=0),
     sort_col: str = Query("_row_id"),
     sort_dir: Literal["ASC", "DESC", "asc", "desc"] = Query("ASC"),
 ) -> Dict[str, Any]:
+    _require_case_db(case_id)
+    bypass = case_id in _running_cases
     kw_terms = parse_list_param(keywords)
     tag_terms = parse_list_param(tags)
     dt_from = normalize_utc_bound(date_from or start_time, is_end=False)
     dt_to = normalize_utc_bound(date_to or end_time, is_end=True)
     cat_low = (category or "all").strip().lower()
 
-    with DuckDBManager.get_lock(case_id):
-        conn = ensure_case_exists(case_id, auto_create=False)
-        cursor = conn.cursor()
-
-        tables_found = {
-            row[0]
-            for row in cursor.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main';"
-            ).fetchall()
-        }
+    with DuckDBManager.read_cursor(case_id) as cursor:
+        tables_found = set(query_cache.get_table_types_map(case_id, cursor, bypass=bypass).keys())
 
         if "view_all_malware_detections" in tables_found:
             target_table: Optional[str] = "view_all_malware_detections"
@@ -7961,8 +8309,7 @@ def get_malware_rows(
         if not target_table:
             return {"case_id": case_id, "columns": [], "rows": [], "hits": [], "total_count": 0, "filtered_count": 0, "limit": limit, "offset": offset}
 
-        cols_info = cursor.execute(f"DESCRIBE {target_table};").fetchall()
-        col_names = [c[0] for c in cols_info]
+        col_names, col_types, total_count, _is_view = query_cache.table_meta(case_id, cursor, target_table, bypass=bypass)
 
         where_clauses: List[str] = []
         params: List[Any] = []
@@ -7983,67 +8330,94 @@ def get_malware_rows(
             if c in col_names
         ]
         if search and search.strip() and searchable:
-            s_term = f"%{escape_ilike(search.strip())}%"
-            where_clauses.append("(" + " OR ".join([f"CAST({c} AS VARCHAR) ILIKE ? ESCAPE '\\'" for c in searchable]) + ")")
-            params.extend([s_term] * len(searchable))
+            s_sql, s_params = query_cache.build_smart_search_clauses(searchable, col_types, search, escape_ilike)
+            if s_sql:
+                where_clauses.append(s_sql)
+                params.extend(s_params)
         if kw_terms and searchable:
             kw_ors = []
             for kw in kw_terms:
-                k_term = f"%{escape_ilike(kw)}%"
-                kw_ors.append("(" + " OR ".join([f"CAST({c} AS VARCHAR) ILIKE ? ESCAPE '\\'" for c in searchable]) + ")")
-                params.extend([k_term] * len(searchable))
-            where_clauses.append("(" + " OR ".join(kw_ors) + ")")
+                k_sql, k_params = query_cache.build_smart_search_clauses(searchable, col_types, kw, escape_ilike)
+                if k_sql:
+                    kw_ors.append(k_sql)
+                    params.extend(k_params)
+            if kw_ors:
+                where_clauses.append("(" + " OR ".join(kw_ors) + ")")
 
         if (tag_terms or bookmarked_only) and "_row_id" in col_names:
-            _ensure_bookmarks_table_canonical(cursor)
-            src_tbl_col = (
-                "table_name"
-                if "table_name" in col_names
-                else ("source_table" if "source_table" in col_names else None)
-            )
-            if target_table == "view_all_malware_detections" and src_tbl_col and "source_row_id" in col_names:
-                if tag_terms:
-                    ph = ", ".join(["?"] * len(tag_terms))
-                    where_clauses.append(
-                        f"(EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = {src_tbl_col} AND b.source_row_id = TRY_CAST(source_row_id AS BIGINT) AND b.tag_name IN ({ph})) "
-                        f"OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = 'view_all_malware_detections' AND b.source_row_id = TRY_CAST(_row_id AS BIGINT) AND b.tag_name IN ({ph})))"
-                    )
-                    params.extend(tag_terms + tag_terms)
-                else:
-                    where_clauses.append(
-                        f"(EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = {src_tbl_col} AND b.source_row_id = TRY_CAST(source_row_id AS BIGINT)) "
-                        "OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = 'view_all_malware_detections' AND b.source_row_id = TRY_CAST(_row_id AS BIGINT)))"
-                    )
+            if "bookmarks" not in tables_found:
+                where_clauses.append("1=0")
             else:
-                if tag_terms:
-                    ph = ", ".join(["?"] * len(tag_terms))
-                    where_clauses.append(
-                        f"EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = ? AND b.source_row_id = TRY_CAST(_row_id AS BIGINT) AND b.tag_name IN ({ph}))"
-                    )
-                    params.extend([target_table] + tag_terms)
+                bm_cols = {r[1] for r in cursor.execute("PRAGMA table_info('bookmarks');").fetchall()}
+                if "source_table" not in bm_cols:
+                    where_clauses.append("1=0")
                 else:
-                    where_clauses.append(
-                        "EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = ? AND b.source_row_id = TRY_CAST(_row_id AS BIGINT))"
+                    src_tbl_col = (
+                        "table_name"
+                        if "table_name" in col_names
+                        else ("source_table" if "source_table" in col_names else None)
                     )
-                    params.append(target_table)
+                    if target_table == "view_all_malware_detections" and src_tbl_col and "source_row_id" in col_names:
+                        if tag_terms:
+                            ph = ", ".join(["?"] * len(tag_terms))
+                            where_clauses.append(
+                                f"(EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = {src_tbl_col} AND b.source_row_id = TRY_CAST(source_row_id AS BIGINT) AND b.tag_name IN ({ph})) "
+                                f"OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = 'view_all_malware_detections' AND b.source_row_id = TRY_CAST(_row_id AS BIGINT) AND b.tag_name IN ({ph})))"
+                            )
+                            params.extend(tag_terms + tag_terms)
+                        else:
+                            where_clauses.append(
+                                f"(EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = {src_tbl_col} AND b.source_row_id = TRY_CAST(source_row_id AS BIGINT)) "
+                                "OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = 'view_all_malware_detections' AND b.source_row_id = TRY_CAST(_row_id AS BIGINT)))"
+                            )
+                    else:
+                        if tag_terms:
+                            ph = ", ".join(["?"] * len(tag_terms))
+                            where_clauses.append(
+                                f"EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = ? AND b.source_row_id = TRY_CAST(_row_id AS BIGINT) AND b.tag_name IN ({ph}))"
+                            )
+                            params.extend([target_table] + tag_terms)
+                        else:
+                            where_clauses.append(
+                                "EXISTS (SELECT 1 FROM bookmarks b WHERE b.source_table = ? AND b.source_row_id = TRY_CAST(_row_id AS BIGINT))"
+                            )
+                            params.append(target_table)
 
-        ts_col = "scanned_at" if "scanned_at" in col_names else ("detected_at" if "detected_at" in col_names else None)
-        if ts_col and dt_from:
-            where_clauses.append(f"TRY_CAST({ts_col} AS TIMESTAMP) >= TRY_CAST(? AS TIMESTAMP)")
-            params.append(dt_from)
-        if ts_col and dt_to:
-            where_clauses.append(f"TRY_CAST({ts_col} AS TIMESTAMP) <= TRY_CAST(? AS TIMESTAMP)")
-            params.append(dt_to)
+        # Only filter by scan time when explicitly requested; global evidence date range must not hide detections
+        if filter_scan_time:
+            ts_col = "scanned_at" if "scanned_at" in col_names else ("detected_at" if "detected_at" in col_names else None)
+            if ts_col and (dt_from or dt_to):
+                ts_type = col_types.get(ts_col.lower(), "").upper()
+                ts_lhs = ts_col if (ts_type.startswith("TIMESTAMP") or ts_type == "DATE") else f"TRY_CAST({ts_col} AS TIMESTAMP)"
+                if dt_from:
+                    where_clauses.append(f"{ts_lhs} >= TRY_CAST(? AS TIMESTAMP)")
+                    params.append(dt_from)
+                if dt_to:
+                    where_clauses.append(f"{ts_lhs} <= TRY_CAST(? AS TIMESTAMP)")
+                    params.append(dt_to)
 
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-        total_count = int(cursor.execute(f"SELECT COUNT(*) FROM {target_table};").fetchone()[0] or 0)
-        filtered_count = int(cursor.execute(f"SELECT COUNT(*) FROM {target_table} {where_sql};", params).fetchone()[0] or 0)
+        if where_sql:
+            cnt_sig = hashlib.sha1(
+                f"{target_table}|{where_sql}|{json.dumps(params, default=str)}".encode("utf-8", errors="ignore")
+            ).hexdigest()
+            filtered_count = int(
+                query_cache.cached(
+                    case_id,
+                    f"malware_cnt:{cnt_sig}",
+                    lambda: int(cursor.execute(f"SELECT COUNT(*) FROM {target_table} {where_sql};", params).fetchone()[0] or 0),
+                    persist=False,
+                    bypass=bypass,
+                )
+            )
+        else:
+            filtered_count = total_count
 
         clean_sort = sort_col if sort_col in col_names else col_names[0]
         clean_dir = "DESC" if sort_dir.upper() == "DESC" else "ASC"
 
         raw_rows = cursor.execute(
-            f"SELECT * FROM {target_table} {where_sql} ORDER BY {clean_sort} {clean_dir} NULLS LAST LIMIT ? OFFSET ?;",
+            f'SELECT * FROM {target_table} {where_sql} ORDER BY "{clean_sort}" {clean_dir} NULLS LAST LIMIT ? OFFSET ?;',
             params + [limit, offset],
         ).fetchall()
         serialized = serialize_rows(col_names, raw_rows)
@@ -8210,6 +8584,7 @@ def trigger_malware_scan(case_id: str, req: MalwareScanRequest) -> Dict[str, Any
                             )
                         else:
                             cur.execute("DELETE FROM artifact_registry WHERE artifact_id = ?;", [art_id])
+            query_cache.invalidate(case_id)
             _release_transient_rw_if_idle(case_id, was_rw)
 
         summary = get_malware_summary(case_id)

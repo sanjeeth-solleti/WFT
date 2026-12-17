@@ -8731,6 +8731,12 @@ video {
 .resize {
   resize: both;
 }
+.list-inside {
+  list-style-position: inside;
+}
+.list-disc {
+  list-style-type: disc;
+}
 .auto-rows-max {
   grid-auto-rows: max-content;
 }
@@ -9141,6 +9147,9 @@ video {
 }
 .bg-accent\/10 {
   background-color: rgb(var(--c-accent) / 0.1);
+}
+.bg-accent\/20 {
+  background-color: rgb(var(--c-accent) / 0.2);
 }
 .bg-amber-100 {
   --tw-bg-opacity: 1;
@@ -9649,6 +9658,9 @@ video {
 .pr-1 {
   padding-right: 0.25rem;
 }
+.pr-1\.5 {
+  padding-right: 0.375rem;
+}
 .pr-2 {
   padding-right: 0.5rem;
 }
@@ -9917,6 +9929,10 @@ video {
   --tw-text-opacity: 1;
   color: rgb(146 64 14 / var(--tw-text-opacity, 1));
 }
+.text-amber-900 {
+  --tw-text-opacity: 1;
+  color: rgb(120 53 15 / var(--tw-text-opacity, 1));
+}
 .text-black {
   --tw-text-opacity: 1;
   color: rgb(0 0 0 / var(--tw-text-opacity, 1));
@@ -10131,6 +10147,9 @@ video {
 .accent-indigo-500 {
   accent-color: #6366f1;
 }
+.accent-rose-600 {
+  accent-color: #e11d48;
+}
 .accent-sky-600 {
   accent-color: #0284c7;
 }
@@ -10193,6 +10212,9 @@ video {
 }
 .ring-accent\/25 {
   --tw-ring-color: rgb(var(--c-accent) / 0.25);
+}
+.ring-accent\/50 {
+  --tw-ring-color: rgb(var(--c-accent) / 0.5);
 }
 .filter {
   filter: var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow);
@@ -11005,6 +11027,10 @@ tbody td {
   --tw-border-opacity: 1;
   border-color: rgb(var(--c-accent) / var(--tw-border-opacity, 1));
 }
+.dark\:border-amber-700:is(.dark *) {
+  --tw-border-opacity: 1;
+  border-color: rgb(180 83 9 / var(--tw-border-opacity, 1));
+}
 .dark\:border-amber-800:is(.dark *) {
   --tw-border-opacity: 1;
   border-color: rgb(146 64 14 / var(--tw-border-opacity, 1));
@@ -11123,6 +11149,9 @@ tbody td {
 .dark\:bg-amber-950:is(.dark *) {
   --tw-bg-opacity: 1;
   background-color: rgb(69 26 3 / var(--tw-bg-opacity, 1));
+}
+.dark\:bg-amber-950\/40:is(.dark *) {
+  background-color: rgb(69 26 3 / 0.4);
 }
 .dark\:bg-amber-950\/60:is(.dark *) {
   background-color: rgb(69 26 3 / 0.6);
@@ -11300,6 +11329,10 @@ tbody td {
 .dark\:text-accent:is(.dark *) {
   --tw-text-opacity: 1;
   color: rgb(var(--c-accent) / var(--tw-text-opacity, 1));
+}
+.dark\:text-amber-200:is(.dark *) {
+  --tw-text-opacity: 1;
+  color: rgb(253 230 138 / var(--tw-text-opacity, 1));
 }
 .dark\:text-amber-300:is(.dark *) {
   --tw-text-opacity: 1;

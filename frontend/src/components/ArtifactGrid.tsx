@@ -158,6 +158,9 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [bookmarkedKeys, setBookmarkedKeys] = useState<Set<string>>(new Set());
+  const bookmarkedKeysRef = useRef<Set<string>>(bookmarkedKeys);
+  bookmarkedKeysRef.current = bookmarkedKeys;
+  const lastAppliedDatasourceRef = useRef<IDatasource | null>(null);
   const [columnFilters, setColumnFilters] = useState<Record<string, unknown[]>>({});
   const [activeFilterPopover, setActiveFilterPopover] = useState<{
     columnName: string;
@@ -191,7 +194,21 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
       for (const b of res.bookmarks || []) {
         next.add(`${b.source_table}:${b.source_row_id}`);
       }
-      setBookmarkedKeys(next);
+      setBookmarkedKeys((prev) => {
+        if (prev.size === next.size) {
+          let same = true;
+          for (const k of next) {
+            if (!prev.has(k)) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        bookmarkedKeysRef.current = next;
+        return next;
+      });
+      gridApiRef.current?.redrawRows();
     } catch {
       // ignore
     }
@@ -206,12 +223,13 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
       if (!caseId || !tableName) return;
       const rowId = Number(row._row_id || row.timeline_id || 1);
       const key = `${tableName}:${rowId}`;
-      const isAlreadyBookmarked = bookmarkedKeys.has(key);
+      const isAlreadyBookmarked = bookmarkedKeysRef.current.has(key);
 
       setBookmarkedKeys((prev) => {
         const updated = new Set(prev);
         if (isAlreadyBookmarked) updated.delete(key);
         else updated.add(key);
+        bookmarkedKeysRef.current = updated;
         return updated;
       });
 
@@ -230,7 +248,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
         console.error('Bookmark toggle failed:', err);
       }
     },
-    [caseId, tableName, bookmarkedKeys]
+    [caseId, tableName]
   );
 
   useEffect(() => {
@@ -310,20 +328,21 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
         }
       }
       if (bookmarkedOnly && tableName && result.length > 0) {
+        const bmSet = bookmarkedKeysRef.current;
         const anyUnbookmarked = result.some((r) => {
           const rowId = Number(r._row_id || r.timeline_id || 1);
-          return !bookmarkedKeys.has(`${tableName}:${rowId}`);
+          return !bmSet.has(`${tableName}:${rowId}`);
         });
         if (anyUnbookmarked) {
           result = result.filter((r) => {
             const rowId = Number(r._row_id || r.timeline_id || 1);
-            return bookmarkedKeys.has(`${tableName}:${rowId}`);
+            return bmSet.has(`${tableName}:${rowId}`);
           });
         }
       }
       return result;
     },
-    [externalKeywords, bookmarkedOnly, tableName, bookmarkedKeys]
+    [externalKeywords, bookmarkedOnly, tableName]
   );
 
   const fetchThumbnails = useCallback(
@@ -544,7 +563,8 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
   ]);
 
   useEffect(() => {
-    if (gridApiRef.current) {
+    if (gridApiRef.current && lastAppliedDatasourceRef.current !== datasource) {
+      lastAppliedDatasourceRef.current = datasource;
       gridApiRef.current.setGridOption('datasource', datasource);
     }
   }, [datasource]);
@@ -574,7 +594,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
       cellRenderer: (params: { data?: Record<string, unknown> }) => {
         if (!params.data || !tableName) return null;
         const rowId = Number(params.data._row_id || params.data.timeline_id || 1);
-        const isMarked = bookmarkedKeys.has(`${tableName}:${rowId}`);
+        const isMarked = bookmarkedKeysRef.current.has(`${tableName}:${rowId}`);
         return (
           <button
             type="button"
@@ -690,7 +710,7 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
     });
 
     return [bookmarkCol, ...dynamicCols];
-  }, [columns, columnFilters, handleTriggerFilter, bookmarkedKeys, tableName, handleToggleRowBookmark, onInspectEntity]);
+  }, [columns, columnFilters, handleTriggerFilter, tableName, handleToggleRowBookmark, onInspectEntity]);
 
   const onRowSelected = useCallback(
     (event: RowSelectedEvent) => {
@@ -874,7 +894,6 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
               <AgGridReact
                 key={currentTableKey}
               rowModelType="infinite"
-              datasource={datasource}
               cacheBlockSize={250}
               maxBlocksInCache={100}
               infiniteInitialRowCount={filteredCount > 0 ? filteredCount : 1}
@@ -887,13 +906,14 @@ export const ArtifactGrid: React.FC<ArtifactGridProps> = ({
               getRowStyle={(params) => {
                 if (!params.data || !tableName) return undefined;
                 const rowId = Number(params.data._row_id || params.data.timeline_id || 1);
-                if (bookmarkedKeys.has(`${tableName}:${rowId}`)) {
+                if (bookmarkedKeysRef.current.has(`${tableName}:${rowId}`)) {
                   return { backgroundColor: 'rgba(245, 158, 11, 0.14)' };
                 }
                 return undefined;
               }}
               onGridReady={(event) => {
                 gridApiRef.current = event.api;
+                lastAppliedDatasourceRef.current = datasource;
                 event.api.setGridOption('datasource', datasource);
               }}
               defaultColDef={{

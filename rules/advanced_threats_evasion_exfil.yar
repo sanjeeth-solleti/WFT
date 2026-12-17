@@ -137,6 +137,48 @@ rule Loader_Process_Hollowing_And_APC_Injection {
         )
 }
 
+rule Loader_Process_Hollowing_Runtime_Low {
+    meta:
+        description = "Low-severity process hollowing API chain detected inside .NET/Go/PyInstaller/installer runtime binary"
+        author = "WFT Enterprise DFIR Suite"
+        severity = "Low"
+        mitre_attack = "T1055.012"
+        category = "Defense Evasion"
+    strings:
+        $ms_corp = "Microsoft Corporation" wide
+        $ms_os1 = { 4D 00 69 00 63 00 72 00 6F 00 73 00 6F 00 66 00 74 00 AE 00 20 00 57 00 69 00 6E 00 64 00 6F 00 77 00 73 00 AE 00 20 00 4F 00 70 00 65 00 72 00 61 00 74 00 69 00 6E 00 67 00 20 00 53 00 79 00 73 00 74 00 65 00 6D 00 }
+        $ms_os2 = "Microsoft Windows Operating System" wide
+        $excl1 = "_CorExeMain" ascii
+        $excl2 = "_CorDllMain" ascii
+        $excl3 = "cygwin1.dll" ascii nocase
+        $excl4 = "msys-2.0.dll" ascii nocase
+        $excl5 = "Go build ID:" ascii
+        $excl6 = "PyInstaller" ascii
+        $excl7 = "Inno Setup" ascii wide
+        $excl8 = "NullsoftInst" ascii
+        $h1 = "CreateProcessA" ascii wide
+        $h2 = "CreateProcessW" ascii wide
+        $h3 = "NtUnmapViewOfSection" ascii wide
+        $h4 = "ZwUnmapViewOfSection" ascii wide
+        $h5 = "VirtualAllocEx" ascii wide
+        $h6 = "WriteProcessMemory" ascii wide
+        $h7 = "GetThreadContext" ascii wide
+        $h8 = "Wow64GetThreadContext" ascii wide
+        $h9 = "SetThreadContext" ascii wide
+        $h10 = "Wow64SetThreadContext" ascii wide
+        $h11 = "ResumeThread" ascii wide
+        $apc1 = "NtQueueApcThread" ascii wide
+        $apc2 = "NtTestAlert" ascii wide
+    condition:
+        _wft_adv_is_pe and filesize < 10MB and
+        not ($ms_corp and ($ms_os1 or $ms_os2)) and
+        any of ($excl*) and (
+            (($h3 or $h4) and $h5 and $h6 and ($h9 or $h10) and $h11) or
+            (($h1 or $h2) and ($h7 or $h8) and $h5 and $h6 and ($h9 or $h10) and $h11) or
+            (($h1 or $h2) and $h5 and $h6 and $apc1 and $apc2 and $h11)
+        )
+}
+
 rule InitialAccess_Weaponized_LNK_Shortcut {
     meta:
         description = "Detects malicious Windows LNK shortcut files executing PowerShell, cmd, mshta, certutil, or rundll32"

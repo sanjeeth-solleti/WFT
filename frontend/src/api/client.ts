@@ -287,6 +287,8 @@ export interface MalwareSummaryResponse {
   stinger_path: string | null;
   yara_rules_count: number;
   rule_files: string[];
+  yara_compiled_rules?: number;
+  yara_rule_errors?: { file: string; error: string }[];
 }
 
 export interface MalwareRowsResponse {
@@ -855,44 +857,116 @@ class ApiHttpError extends Error {
   }
 }
 
+const _GET_CACHE_TTL_MS = 60_000;
+const _CACHEABLE_ENDPOINT_RE = /\/api\/cases\/[^/]+\/(registry|dashboard|timeline\/stats|evtx\/profiles|malware\/summary)(\?|$)/i;
+const _getCache = new Map<string, { expiresAt: number; value: unknown }>();
+const _inflightGet = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(caseId?: string): void {
+  if (!caseId) {
+    _getCache.clear();
+    _inflightGet.clear();
+    return;
+  }
+  const needle = `/api/cases/${encodeURIComponent(caseId)}/`;
+  for (const key of Array.from(_getCache.keys())) {
+    if (key.includes(needle)) _getCache.delete(key);
+  }
+  for (const key of Array.from(_inflightGet.keys())) {
+    if (key.includes(needle)) _inflightGet.delete(key);
+  }
+}
+
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE}${endpoint}`;
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options?.headers || {}),
-      },
-    });
+  const method = (options?.method || 'GET').toUpperCase();
+  const isGet = method === 'GET' || method === 'HEAD';
 
-    if (!res.ok) {
-      let errorMsg = `HTTP Error ${res.status}: ${res.statusText}`;
-      try {
-        const errorData = await res.json();
-        if (errorData?.detail) {
-          errorMsg = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
-        }
-      } catch {
-        // use default error message
-      }
-      throw new ApiHttpError(res.status, errorMsg);
-    }
-
-    return await res.json();
-  } catch (err: unknown) {
-    if (err instanceof Error) {
-      const isAborted =
-        Boolean(options?.signal?.aborted) ||
-        err.name === 'AbortError' ||
-        /aborted/i.test(err.message);
-      if (!isAborted) {
-        console.error(`[API Error] ${endpoint}:`, err.message);
-      }
-      throw err;
-    }
-    throw new Error(String(err));
+  if (!isGet) {
+    clearApiCache();
   }
+
+  const isCacheable = isGet && !options?.signal && _CACHEABLE_ENDPOINT_RE.test(endpoint);
+  if (isCacheable) {
+    const cached = _getCache.get(endpoint);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as T;
+    }
+    const inflight = _inflightGet.get(endpoint);
+    if (inflight) {
+      return inflight as Promise<T>;
+    }
+  }
+
+  const mergedHeaders: Record<string, string> = {};
+  if (!isGet && options?.body !== undefined && !(options.body instanceof FormData)) {
+    mergedHeaders['Content-Type'] = 'application/json';
+  }
+  if (options?.headers) {
+    const h = options.headers;
+    if (h instanceof Headers) {
+      h.forEach((v, k) => {
+        mergedHeaders[k] = v;
+      });
+    } else if (Array.isArray(h)) {
+      for (const [k, v] of h) mergedHeaders[k] = v;
+    } else {
+      Object.assign(mergedHeaders, h);
+    }
+  }
+
+  const execFetch = async (): Promise<T> => {
+    try {
+      const fetchOpts: RequestInit = { ...options };
+      if (Object.keys(mergedHeaders).length > 0) {
+        fetchOpts.headers = mergedHeaders;
+      } else {
+        delete fetchOpts.headers;
+      }
+      const res = await fetch(url, fetchOpts);
+
+      if (!res.ok) {
+        let errorMsg = `HTTP Error ${res.status}: ${res.statusText}`;
+        try {
+          const errorData = await res.json();
+          if (errorData?.detail) {
+            errorMsg = typeof errorData.detail === 'string' ? errorData.detail : JSON.stringify(errorData.detail);
+          }
+        } catch {
+          // use default error message
+        }
+        throw new ApiHttpError(res.status, errorMsg);
+      }
+
+      const json = (await res.json()) as T;
+      if (isCacheable) {
+        _getCache.set(endpoint, { expiresAt: Date.now() + _GET_CACHE_TTL_MS, value: json });
+      }
+      return json;
+    } catch (err: unknown) {
+      if (err instanceof Error) {
+        const isAborted =
+          Boolean(options?.signal?.aborted) ||
+          err.name === 'AbortError' ||
+          /aborted/i.test(err.message);
+        if (!isAborted) {
+          console.error(`[API Error] ${endpoint}:`, err.message);
+        }
+        throw err;
+      }
+      throw new Error(String(err));
+    } finally {
+      if (isCacheable) {
+        _inflightGet.delete(endpoint);
+      }
+    }
+  };
+
+  const p = execFetch();
+  if (isCacheable) {
+    _inflightGet.set(endpoint, p as Promise<unknown>);
+  }
+  return p;
 }
 
 // ---------------------------------------------------------------------------

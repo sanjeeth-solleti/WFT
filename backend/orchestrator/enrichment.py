@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 import hashlib
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -22,10 +24,13 @@ import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
+import zipfile
+import zlib
 
 import duckdb
 from PIL import Image
 
+from backend import config as _cfg
 from backend.config import (
     DEFAULT_YARA_FILE,
     RULES_DIR,
@@ -34,6 +39,12 @@ from backend.config import (
     get_case_staging_dir,
 )
 from backend.db.engine import DuckDBManager
+from backend.orchestrator import deobfuscator as _deobf
+
+try:
+    from backend.utils import hash_cache as _hash_cache
+except Exception:
+    _hash_cache = None
 
 try:
     import yara_x
@@ -164,7 +175,7 @@ _STINGER_SINGLELINE_DETECT_RE = re.compile(
 _FILE_PATH_LINE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)[^\r\n\t]+$")
 
 _PS_ENC_CMD_RE = re.compile(
-    r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]*?\s-(?:e|en|enc|enco|encodedcommand)\s+([A-Za-z0-9+/=]{40,})",
+    r"""\b(?:powershell|pwsh)(?:\.exe)?\b[^\r\n]*?[\s"'^](?:-|/)(e[a-z]{0,13})\s+["']?([A-Za-z0-9+/=]{20,})""",
     re.IGNORECASE,
 )
 _PS_HIDDEN_RE = re.compile(r"\s-(?:w|windowstyle)\s+hidden\b", re.IGNORECASE)
@@ -389,6 +400,540 @@ def _decode_script_bytes(data: bytes) -> str:
         return data.decode("latin-1", errors="replace")
 
 
+_RULE_DEF_RE = re.compile(r"^\s*(?:private\s+|global\s+)*rule\s+\w+", re.M)
+_RULE_PRIVATE_RE = re.compile(r"^\s*private\s+(?:global\s+)?rule\s+\w+", re.M)
+_RULE_VALIDATE_LOCK = threading.Lock()
+_RULE_VALIDATE_CACHE: Dict[Tuple[str, float, int], Tuple[bool, Optional[str], int, Optional[str]]] = {}
+
+_DOUBLE_EXT_RE = re.compile(
+    r"\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|txt|zip|rar)\s*\.(?:exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|ps1|hta|lnk)$",
+    re.IGNORECASE,
+)
+_MISMATCH_NON_PE_EXTS: Set[str] = {
+    ".jpg", ".jpeg", ".png", ".gif", ".pdf", ".txt", ".doc", ".docx",
+    ".xls", ".xlsx", ".mp3", ".mp4", ".zip",
+}
+_LNK_LOLBIN_RE = re.compile(
+    r"\b(?:powershell|pwsh|cmd\.exe|mshta|wscript|cscript|rundll32|regsvr32|certutil)\b",
+    re.IGNORECASE,
+)
+_LNK_SUSP_ARG_RE = re.compile(
+    r"(?:-(?:e|ec|en|enc|enco|encodedcommand)\b|https?://|frombase64|hidden|\\\\)",
+    re.IGNORECASE,
+)
+_BENIGN_MEDIA_PREFIXES: Tuple[bytes, ...] = (
+    b"\x89PNG",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"RIFF",
+    b"ID3",
+    b"OggS",
+    b"fLaC",
+    b"wOFF",
+    b"wOF2",
+    b"OTTO",
+)
+
+
+def validate_rule_files(
+    paths: List[Path],
+) -> Tuple[List[Tuple[Path, str, int]], List[Dict[str, str]]]:
+    """
+    Validate each YARA rule file independently with yara_x.compile().
+    Memoised by (resolved_path, mtime, size). Returns (ok_list, errors).
+    """
+    ok_list: List[Tuple[Path, str, int]] = []
+    errors: List[Dict[str, str]] = []
+    if yara_x is None:
+        return ok_list, [{"file": "yara_x", "error": "yara-x module not installed"}]
+
+    for raw_p in paths:
+        try:
+            rf = Path(raw_p).resolve()
+            if not rf.is_file():
+                continue
+            st = rf.stat()
+            cache_key = (str(rf), float(st.st_mtime), int(st.st_size))
+        except OSError as exc:
+            errors.append({"file": Path(raw_p).name, "error": str(exc)[:400]})
+            continue
+
+        with _RULE_VALIDATE_LOCK:
+            cached = _RULE_VALIDATE_CACHE.get(cache_key)
+
+        if cached is not None:
+            is_ok, text_val, r_cnt, err_msg = cached
+            if is_ok and text_val is not None:
+                ok_list.append((rf, text_val, r_cnt))
+            elif err_msg is not None:
+                errors.append({"file": rf.name, "error": err_msg})
+            continue
+
+        try:
+            rule_text = rf.read_text(encoding="utf-8", errors="replace")
+            yara_x.compile(rule_text)
+            total_defs = len(_RULE_DEF_RE.findall(rule_text))
+            priv_defs = len(_RULE_PRIVATE_RE.findall(rule_text))
+            r_cnt = max(0, total_defs - priv_defs) if total_defs > priv_defs else total_defs
+            with _RULE_VALIDATE_LOCK:
+                _RULE_VALIDATE_CACHE[cache_key] = (True, rule_text, r_cnt, None)
+            ok_list.append((rf, rule_text, r_cnt))
+        except Exception as exc:
+            err_s = str(exc)[:400]
+            with _RULE_VALIDATE_LOCK:
+                _RULE_VALIDATE_CACHE[cache_key] = (False, None, 0, err_s)
+            errors.append({"file": rf.name, "error": err_s})
+
+    return ok_list, errors
+
+
+def _strip_pe_padding(data: bytes) -> bytes:
+    """Truncate >=1 MiB single-byte trailing padding appended to PE binaries for AV/YARA evasion."""
+    if len(data) <= 1024 * 1024 or data[:2] != b"MZ":
+        return data
+    tail_byte = data[-1]
+    block_size = 65536
+    # Quick check on the last 1 MiB before scanning further back
+    last_mb = data[-1024 * 1024 :]
+    if last_mb.count(tail_byte) != len(last_mb):
+        return data
+    pos = len(data) - 1024 * 1024
+    while pos >= block_size:
+        chunk = data[pos - block_size : pos]
+        if chunk.count(tail_byte) == block_size:
+            pos -= block_size
+        else:
+            break
+    # Trim exact trailing run within the boundary block, keeping 4 KB of padding
+    while pos > 0 and data[pos - 1] == tail_byte:
+        pos -= 1
+    trimmed_len = min(len(data), max(pos + 4096, 65536))
+    return data[:trimmed_len]
+
+
+def _collect_rule_matches(
+    scan_results_rules: Any,
+    buf: bytes,
+    name_suffix: str = "",
+    skip_base_names: Optional[Set[str]] = None,
+) -> Tuple[List[str], List[Dict[str, Any]], List[Tuple[Any, ...]]]:
+    """Extract matched rule names, offset dicts, and DB hit tuples from yara-x matching_rules."""
+    matched_rule_names: List[str] = []
+    file_offsets_list: List[Dict[str, Any]] = []
+    rule_tuples: List[Tuple[Any, ...]] = []
+
+    for rule in scan_results_rules:
+        base_id = rule.identifier
+        if skip_base_names and base_id in skip_base_names:
+            continue
+        rule_name = f"{base_id}{name_suffix}" if name_suffix else base_id
+        rule_ns = rule.namespace or "default"
+        matched_rule_names.append(rule_name)
+
+        meta_dict = dict(rule.metadata) if hasattr(rule, "metadata") else {}
+        severity = str(meta_dict.get("severity", "High"))
+        cat = str(meta_dict.get("category", "Malware & YARA"))
+        desc = str(meta_dict.get("description", f"Rule {base_id} matched"))
+        mitre = str(meta_dict.get("mitre_attack", ""))
+
+        primary_pat_id = "condition"
+        primary_offset = 0
+        primary_length = 0
+        primary_hex = ""
+        total_rule_matches = 0
+        rule_offsets_recorded = 0
+
+        for pattern in rule.patterns:
+            pat_matches = list(pattern.matches)
+            if not pat_matches:
+                continue
+            pat_id = pattern.identifier
+            for match in pat_matches:
+                total_rule_matches += 1
+                offset = int(match.offset)
+                length = int(match.length)
+                if total_rule_matches == 1:
+                    primary_pat_id = pat_id
+                    primary_offset = offset
+                    primary_length = length
+                    primary_hex = buf[offset : offset + min(length, 256)].hex()
+                if rule_offsets_recorded < 25:
+                    rule_offsets_recorded += 1
+                    match_hex = buf[offset : offset + min(length, 128)].hex()
+                    file_offsets_list.append(
+                        {
+                            "rule": rule_name,
+                            "identifier": pat_id,
+                            "offset": offset,
+                            "length": length,
+                            "data_hex": match_hex,
+                            "severity": severity,
+                            "category": cat,
+                            "description": desc,
+                            "mitre_attack": mitre,
+                        }
+                    )
+
+        desc_with_count = (
+            f"{desc} ({total_rule_matches} pattern matches)"
+            if total_rule_matches > 1
+            else desc
+        )
+        rule_tuples.append(
+            (
+                rule_name,
+                rule_ns,
+                primary_pat_id,
+                primary_offset,
+                primary_length,
+                primary_hex,
+                severity,
+                cat,
+                desc_with_count,
+                mitre,
+            )
+        )
+
+    return matched_rule_names, file_offsets_list, rule_tuples
+
+
+def _extract_ole_vba_code(buf: bytes) -> Optional[bytes]:
+    """Extract concatenated VBA macro source code from OLE2/vbaProject.bin bytes using oletools."""
+    try:
+        from oletools.olevba import VBA_Parser
+    except Exception:
+        return None
+    vba_parser = None
+    try:
+        vba_parser = VBA_Parser(filename="mem", data=buf)
+        if not vba_parser.detect_vba_macros():
+            return None
+        chunks: List[str] = []
+        for _fname, _stream, _vba_fn, vba_code in vba_parser.extract_macros():
+            if vba_code and vba_code.strip():
+                chunks.append(str(vba_code))
+        if chunks:
+            return "\n\n".join(chunks).encode("utf-8", errors="ignore")
+    except Exception:
+        return None
+    finally:
+        if vba_parser is not None:
+            try:
+                vba_parser.close()
+            except Exception:
+                pass
+    return None
+
+
+def _scan_layers(
+    scanner: Any,
+    data: bytes,
+    ext: str = "",
+    _depth: int = 0,
+    _prefix: str = "",
+    _log_fn: Optional[Any] = None,
+) -> Tuple[List[str], List[Dict[str, Any]], List[Tuple[Any, ...]]]:
+    """
+    Multi-layer YARA-X scanner:
+      1. Plain scan
+      2. Archive/container unpacking (GZIP, ZIP/OOXML depth<=2, OLE VBA macros)
+      3. Multi-layer deobfuscation (`deobfuscator.decode_layers`)
+      4. Structural obfuscation score fallback (`Heavily_Obfuscated_Script`)
+      5. Timeout-as-evasion detection (`Scan_Timeout_Possible_Evasion`)
+    """
+    all_names: List[str] = []
+    all_offsets: List[Dict[str, Any]] = []
+    all_tuples: List[Tuple[Any, ...]] = []
+    plain_base_ids: Set[str] = set()
+
+    if not data:
+        return all_names, all_offsets, all_tuples
+
+    scan_buf = _strip_pe_padding(data)
+    is_pe = len(scan_buf) >= 2 and scan_buf[:2] == b"MZ"
+
+    def _extend(res_tuple: Tuple[List[str], List[Dict[str, Any]], List[Tuple[Any, ...]]]) -> None:
+        ns, offs, tups = res_tuple
+        all_names.extend(ns)
+        all_offsets.extend(offs)
+        all_tuples.extend(tups)
+
+    def _run_yara(buf: bytes, suffix: str = "", skip_bases: Optional[Set[str]] = None) -> List[str]:
+        if not buf:
+            return []
+        try:
+            scan_res = scanner.scan(buf)
+            rules_hit = list(scan_res.matching_rules)
+        except Exception as scan_err:
+            if "timeout" in str(scan_err).lower():
+                t_name = f"Scan_Timeout_Possible_Evasion{suffix}"
+                all_names.append(t_name)
+                all_tuples.append(
+                    (
+                        t_name,
+                        "wft_engine",
+                        "timeout",
+                        0,
+                        0,
+                        "",
+                        "Low",
+                        "Evasion",
+                        "YARA-X scan timed out (possible evasion / pathological file)",
+                        "T1027",
+                    )
+                )
+            elif callable(_log_fn):
+                _log_fn(f"Warning: YARA-X scan error ({scan_err})")
+            return []
+        ns, offs, tups = _collect_rule_matches(rules_hit, buf, name_suffix=suffix, skip_base_names=skip_bases)
+        _extend((ns, offs, tups))
+        return [r.identifier for r in rules_hit]
+
+    # 1. Plain scan
+    plain_hits = _run_yara(scan_buf, suffix=_prefix)
+    plain_base_ids.update(plain_hits)
+
+    # 2. Container unpacking (GZIP, ZIP/OOXML, OLE VBA)
+    archive_scan_enabled = (os.environ.get("WFT_YARA_ARCHIVE_SCAN", "1") or "1").strip() != "0"
+    deobf_enabled = (os.environ.get("WFT_YARA_DEOBFUSCATE", "1") or "1").strip() != "0"
+
+    if archive_scan_enabled and _depth < 2:
+        max_member = 64 * 1024 * 1024
+        # GZIP
+        if len(scan_buf) >= 2 and scan_buf[:2] == b"\x1f\x8b" and len(scan_buf) <= max_member:
+            try:
+                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                gz_out = decomp.decompress(scan_buf, max_member)
+                if gz_out:
+                    gz_suffix = f"{_prefix} [gzip]" if _prefix else " [gzip]"
+                    gz_bases = set(_run_yara(gz_out, suffix=gz_suffix, skip_bases=plain_base_ids))
+                    if deobf_enabled and not (len(gz_out) >= 2 and gz_out[:2] == b"MZ") and len(gz_out) <= 5 * 1024 * 1024:
+                        for lbl, lbuf in _deobf.decode_layers(gz_out, max_depth=3, max_total=8 * 1024 * 1024):
+                            _run_yara(lbuf, suffix=f"{gz_suffix} [decoded:{lbl}]", skip_bases=plain_base_ids | gz_bases)
+            except Exception:
+                pass
+
+        # ZIP / OOXML
+        if len(scan_buf) >= 4 and scan_buf[:4] == b"PK\x03\x04":
+            try:
+                with zipfile.ZipFile(io.BytesIO(scan_buf), "r") as zf:
+                    for info in zf.infolist()[:200]:
+                        if info.is_dir():
+                            continue
+                        if info.flag_bits & 0x1:  # encrypted
+                            continue
+                        if info.file_size <= 0 or info.file_size > max_member:
+                            continue
+                        try:
+                            m_bytes = zf.read(info.filename)
+                        except Exception:
+                            continue
+                        m_short = info.filename[-80:]
+                        m_suffix = f"{_prefix} [zip:{m_short}]" if _prefix else f" [zip:{m_short}]"
+                        m_low = info.filename.lower()
+                        # Nested ZIP (depth < 2)
+                        if len(m_bytes) >= 4 and m_bytes[:4] == b"PK\x03\x04" and _depth + 1 < 2:
+                            _extend(
+                                _scan_layers(
+                                    scanner,
+                                    m_bytes,
+                                    ext=Path(m_short).suffix.lower(),
+                                    _depth=_depth + 1,
+                                    _prefix=m_suffix,
+                                    _log_fn=_log_fn,
+                                )
+                            )
+                            continue
+                        m_bases = set(_run_yara(m_bytes, suffix=m_suffix))
+                        # VBA inside OOXML (vbaProject.bin) or OLE member
+                        if m_low.endswith("vbaproject.bin") or (len(m_bytes) >= 8 and m_bytes[:4] == b"\xd0\xcf\x11\xe0"):
+                            vba_bytes = _extract_ole_vba_code(m_bytes)
+                            if vba_bytes:
+                                vba_suf = f"{m_suffix} [vba]"
+                                vba_bases = set(_run_yara(vba_bytes, suffix=vba_suf))
+                                if deobf_enabled and len(vba_bytes) <= 5 * 1024 * 1024:
+                                    for lbl, lbuf in _deobf.decode_layers(vba_bytes, max_depth=3, max_total=4 * 1024 * 1024):
+                                        _run_yara(lbuf, suffix=f"{vba_suf} [decoded:{lbl}]", skip_bases=vba_bases)
+                        # Deobfuscate script/text zip members
+                        if deobf_enabled and not (len(m_bytes) >= 2 and m_bytes[:2] == b"MZ") and len(m_bytes) <= 5 * 1024 * 1024:
+                            for lbl, lbuf in _deobf.decode_layers(m_bytes, max_depth=2, max_total=4 * 1024 * 1024):
+                                _run_yara(lbuf, suffix=f"{m_suffix} [decoded:{lbl}]", skip_bases=m_bases)
+            except Exception:
+                pass
+
+        # OLE2 top-level document
+        if len(scan_buf) >= 8 and scan_buf[:4] == b"\xd0\xcf\x11\xe0":
+            vba_bytes = _extract_ole_vba_code(scan_buf)
+            if vba_bytes:
+                vba_suf = f"{_prefix} [vba]" if _prefix else " [vba]"
+                vba_bases = set(_run_yara(vba_bytes, suffix=vba_suf, skip_bases=plain_base_ids))
+                if deobf_enabled and len(vba_bytes) <= 5 * 1024 * 1024:
+                    for lbl, lbuf in _deobf.decode_layers(vba_bytes, max_depth=3, max_total=4 * 1024 * 1024):
+                        _run_yara(lbuf, suffix=f"{vba_suf} [decoded:{lbl}]", skip_bases=plain_base_ids | vba_bases)
+
+    # 3. Deobfuscation layers on non-PE files <= 5 MB
+    if deobf_enabled and not is_pe and len(scan_buf) <= 5 * 1024 * 1024:
+        seen_decoded_bases: Set[str] = set(plain_base_ids)
+        try:
+            layers = _deobf.decode_layers(scan_buf, max_depth=3, max_total=8 * 1024 * 1024)
+        except Exception:
+            layers = []
+        for lbl, lbuf in layers:
+            suf = f"{_prefix} [decoded:{lbl}]" if _prefix else f" [decoded:{lbl}]"
+            hit_ids = _run_yara(lbuf, suffix=suf, skip_bases=seen_decoded_bases)
+            seen_decoded_bases.update(hit_ids)
+
+    # 4. Structural obfuscation fallback when no YARA rule fired
+    if not all_tuples and not is_pe and deobf_enabled and len(scan_buf) <= 5 * 1024 * 1024:
+        try:
+            s_score, s_reasons = _deobf.obfuscation_score(scan_buf)
+            if s_score >= 6:
+                r_name = f"Heavily_Obfuscated_Script{_prefix}"
+                all_names.append(r_name)
+                all_tuples.append(
+                    (
+                        r_name,
+                        "wft_deobfuscator",
+                        "obfuscation_score",
+                        0,
+                        0,
+                        "",
+                        "Medium",
+                        "Obfuscation",
+                        f"Obfuscation score {s_score}: " + "; ".join(s_reasons[:5]),
+                        "T1027",
+                    )
+                )
+        except Exception:
+            pass
+
+    return all_names, all_offsets, all_tuples
+
+
+def _name_heuristics(
+    name: str, head_bytes: bytes
+) -> List[Tuple[str, str, str, str, str, str]]:
+    """
+    Fast filename & header magic heuristics evaluated on every file before ext gating.
+    Returns list of 6-tuples: (malware_name, detection_type, action_taken, engine_ver, engine, details).
+    """
+    out: List[Tuple[str, str, str, str, str, str]] = []
+    if not name:
+        return out
+
+    # 1. Right-to-Left Override (RTLO U+202E) masquerading
+    if "\u202e" in name:
+        out.append(
+            (
+                "Suspicious.Filename.RTLO",
+                "Filename Heuristic: RTLO Spoofing (High)",
+                "Flagged",
+                "Heuristics-Engine 4.0",
+                "Threat Heuristics Engine",
+                f"Filename contains Unicode Right-to-Left Override (U+202E) character: {name!r}",
+            )
+        )
+
+    # 2. Double extension (e.g. invoice.pdf.exe, photo.jpg.js)
+    if _DOUBLE_EXT_RE.search(name):
+        out.append(
+            (
+                "Suspicious.Filename.DoubleExtension",
+                "Filename Heuristic: Double Extension (Medium)",
+                "Flagged",
+                "Heuristics-Engine 4.0",
+                "Threat Heuristics Engine",
+                f"Filename uses deceptive double-extension masquerading: {name}",
+            )
+        )
+
+    # 3. PE (MZ) magic masquerading under benign document/media/archive extension
+    ext = Path(name).suffix.lower()
+    if len(head_bytes) >= 2 and head_bytes[:2] == b"MZ" and ext in _MISMATCH_NON_PE_EXTS:
+        out.append(
+            (
+                "Suspicious.File.ExtensionMagicMismatch",
+                "File Heuristic: Extension/Magic Mismatch (Medium)",
+                "Flagged",
+                "Heuristics-Engine 4.0",
+                "Threat Heuristics Engine",
+                f"PE executable header (MZ) masquerading with '{ext}' extension ({name})",
+            )
+        )
+
+    # 4. Weaponized LNK shortcut invoking LOLBins with suspicious arguments
+    if len(head_bytes) >= 8 and head_bytes[:8] == b"\x4c\x00\x00\x00\x01\x14\x02\x00":
+        ascii_s = head_bytes.decode("latin-1", errors="ignore")
+        utf16_s = head_bytes[: (len(head_bytes) // 2) * 2].decode("utf-16le", errors="ignore")
+        combined = ascii_s + "\n" + utf16_s
+        if _LNK_LOLBIN_RE.search(combined) and _LNK_SUSP_ARG_RE.search(combined):
+            out.append(
+                (
+                    "Suspicious.LNK.LOLBinArguments",
+                    "LNK Heuristic: Weaponized Shortcut Arguments (High)",
+                    "Flagged",
+                    "Heuristics-Engine 4.0",
+                    "Threat Heuristics Engine",
+                    f"Windows LNK shortcut invokes LOLBin with suspicious execution arguments ({name})",
+                )
+            )
+
+    return out
+
+
+def _pe_summary(data: bytes) -> Tuple[Optional[str], Optional[datetime], Optional[str]]:
+    """Extract (pe_imphash, pe_compile_time, pe_sections_info_json) using pefile fast_load."""
+    if pefile is None or len(data) < 64 or data[:2] != b"MZ" or len(data) > 64 * 1024 * 1024:
+        return None, None, None
+    pe = None
+    try:
+        pe = pefile.PE(data=data, fast_load=True)
+        pe.parse_data_directories(
+            directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
+        )
+        imphash: Optional[str] = None
+        try:
+            ih = pe.get_imphash()
+            if ih:
+                imphash = str(ih).lower()
+        except Exception:
+            pass
+
+        compile_dt: Optional[datetime] = None
+        try:
+            ts = int(getattr(pe.FILE_HEADER, "TimeDateStamp", 0) or 0)
+            if 0 < ts <= 4102444800:  # 1970..2100
+                compile_dt = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
+        except Exception:
+            pass
+
+        secs: List[Dict[str, Any]] = []
+        for sec in getattr(pe, "sections", [])[:32]:
+            try:
+                sname = sec.Name.decode("utf-8", errors="ignore").strip("\x00").strip()
+                chars = int(getattr(sec, "Characteristics", 0) or 0)
+                rwx = bool((chars & 0x20000000) and (chars & 0x80000000))
+                secs.append(
+                    {
+                        "name": sname,
+                        "entropy": round(float(sec.get_entropy()), 3),
+                        "rwx": rwx,
+                    }
+                )
+            except Exception:
+                continue
+        sec_json = json.dumps(secs) if secs else None
+        return imphash, compile_dt, sec_json
+    except Exception:
+        return None, None, None
+    finally:
+        if pe is not None:
+            try:
+                pe.close()
+            except Exception:
+                pass
+
+
 class FileEnrichmentEngine:
     """
     Thread-safe forensic file enrichment & zero-false-positive malware coordinator.
@@ -401,21 +946,22 @@ class FileEnrichmentEngine:
         ".aspx", ".ashx", ".asmx", ".asp", ".php", ".phtml", ".py", ".sh", ".elf",
         ".bin", ".conf", ".cfg", ".ini", ".toml", ".yaml", ".yml", ".xml", ".json", ".txt",
         ".profile", ".reg", ".url", ".doc", ".xls",
-        ".ppt", ".docm", ".xlsm", ".pptm", ".payloads",
+        ".ppt", ".docm", ".xlsm", ".pptm", ".docx", ".xlsx", ".pptx",
+        ".pdf", ".rtf", ".svg", ".zip", ".gz", ".payloads",
     }
     YARA_SCAN_EXTENSIONS: Set[str] = YARA_EXTENSIONS
 
     IMAGE_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif"}
     PE_EXTENSIONS: Set[str] = {".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx", ".com"}
     SCRIPT_EXTENSIONS: Set[str] = {
-        ".ps1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".sct", ".hta"
+        ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".sct", ".hta"
     }
 
     _NON_YARA_BINARY_EXTENSIONS: Set[str] = {
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif", ".ico", ".svg",
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif", ".ico",
         ".mp4", ".mp3", ".wav", ".webm", ".ogg", ".avi", ".mov", ".mkv", ".flac",
         ".duckdb", ".wal", ".evtx", ".etl", ".sqlite", ".sqlite3", ".db", ".db-wal", ".db-shm",
-        ".pf", ".dat", ".edb", ".hve", ".regtrans-ms", ".blf", ".log1", ".log2",
+        ".pf", ".edb", ".hve", ".regtrans-ms", ".blf", ".log1", ".log2",
         ".mui", ".cat", ".nls", ".ttf", ".otf", ".woff", ".woff2", ".eot",
         ".pak", ".asar", ".vdm", ".css", ".map",
     }
@@ -444,8 +990,6 @@ class FileEnrichmentEngine:
         b"SQLite format 3\x00",  # SQLite
         b"MAM\x04",              # Win10/11 compressed Prefetch
         b"SCCA",                 # Prefetch
-        b"\x1f\x8b",             # GZIP
-        b"%PDF-",                # PDF
     )
 
     def _log(self, message: str, level: str = "INFO") -> None:
@@ -474,6 +1018,8 @@ class FileEnrichmentEngine:
         self.max_workers: int = max(1, min(32, raw_workers if raw_workers > 0 else default_workers))
         self._ocr_engine: Optional[Any] = None
         self._ocr_lock = threading.Lock()
+        self.last_rule_errors: List[Dict[str, str]] = []
+        self.last_compiled_rule_count: int = 0
 
         with DuckDBManager.get_lock(self.case_id):
             self.conn = DuckDBManager.get_connection(self.case_id, read_only=False)
@@ -487,11 +1033,24 @@ class FileEnrichmentEngine:
 
     @staticmethod
     def compute_sha256(file_path: Path) -> str:
+        if _hash_cache is not None:
+            try:
+                cached = _hash_cache.sha256_file(file_path)
+                if cached is not None:
+                    return cached.lower()
+            except Exception:
+                pass
         sha256 = hashlib.sha256()
         with open(file_path, "rb") as f:
             while chunk := f.read(65536):
                 sha256.update(chunk)
-        return sha256.hexdigest().lower()
+        digest = sha256.hexdigest().lower()
+        if _hash_cache is not None:
+            try:
+                _hash_cache.put(file_path, digest)
+            except Exception:
+                pass
+        return digest
 
     @staticmethod
     def parse_stinger_report(report_path: Union[str, Path]) -> List[Dict[str, str]]:
@@ -547,6 +1106,13 @@ class FileEnrichmentEngine:
                 extension VARCHAR,
                 size_bytes BIGINT,
                 sha256 VARCHAR,
+                shannon_entropy DOUBLE,
+                is_pe BOOLEAN DEFAULT FALSE,
+                pe_imphash VARCHAR,
+                pe_compile_time TIMESTAMP,
+                pe_sections_info VARCHAR,
+                is_high_entropy BOOLEAN DEFAULT FALSE,
+                yara_hit_count INTEGER DEFAULT 0,
                 yara_rules_matched VARCHAR,
                 yara_match_offsets VARCHAR,
                 ocr_extracted_text VARCHAR,
@@ -555,6 +1121,21 @@ class FileEnrichmentEngine:
             );
             """
         )
+        for _fe_col, _fe_type in (
+            ("shannon_entropy", "DOUBLE"),
+            ("is_pe", "BOOLEAN"),
+            ("pe_imphash", "VARCHAR"),
+            ("pe_compile_time", "TIMESTAMP"),
+            ("pe_sections_info", "VARCHAR"),
+            ("is_high_entropy", "BOOLEAN"),
+            ("yara_hit_count", "INTEGER"),
+        ):
+            try:
+                cursor.execute(
+                    f"ALTER TABLE file_enrichment ADD COLUMN IF NOT EXISTS {_fe_col} {_fe_type};"
+                )
+            except Exception:
+                pass
 
         cursor.execute(
             """
@@ -673,7 +1254,12 @@ class FileEnrichmentEngine:
                         malware_name AS detection_name,
                         malware_name AS threat_name,
                         detection_type,
-                        CASE WHEN detection_type ILIKE '%Heuristic%' THEN 'High' ELSE 'Critical' END AS severity,
+                        CASE
+                            WHEN detection_type ILIKE '%(Low)%' THEN 'Low'
+                            WHEN detection_type ILIKE '%(Medium)%' THEN 'Medium'
+                            WHEN detection_type ILIKE '%Heuristic%' THEN 'High'
+                            ELSE 'Critical'
+                        END AS severity,
                         COALESCE(action_taken, 'Reported') AS action_taken,
                         COALESCE(engine, 'Trellix Stinger') AS engine,
                         details,
@@ -1578,10 +2164,10 @@ class FileEnrichmentEngine:
         if not text.strip():
             return []
 
-        # Skip minified web/Node JS bundles unless explicit Windows Script Host objects are used
-        if ext in (".js", ".jse"):
+        # Skip large minified web/Node JS bundles (>512 KB) unless WSH tokens appear
+        if ext in (".js", ".jse") and len(data) > 512 * 1024:
             low_js = text.lower()
-            if "wscript.shell" not in low_js and "activexobject" not in low_js:
+            if "wscript" not in low_js and "activexobject" not in low_js and "shell" not in low_js:
                 return []
 
         active_lines: List[str] = []
@@ -1598,7 +2184,10 @@ class FileEnrichmentEngine:
 
         # Rule SC-1: Suspicious.PowerShell.EncodedPayload
         for enc_m in _PS_ENC_CMD_RE.finditer(active_text):
-            b64_tok = enc_m.group(1)
+            g1 = enc_m.group(1).lower()
+            if not ("encodedcommand".startswith(g1) or g1 == "ec"):
+                continue
+            b64_tok = enc_m.group(2)
             full_match_line = enc_m.group(0)
             decoded_malicious = False
             try:
@@ -2120,11 +2709,57 @@ class FileEnrichmentEngine:
         else:
             vfs_lookup, mft_lookup = self._load_path_lookups()
             scan_items = self._collect_scan_files(target_dir, vfs_lookup, mft_lookup)
-        candidate_images = [
-            (p, lpath)
-            for p, lpath in scan_items
-            if p.suffix.lower() in self.IMAGE_EXTENSIONS
-        ]
+        _OCR_SKIP_PATH_TOKENS = (
+            "\\appdata\\local\\packages\\",
+            "\\cache\\",
+            "\\icons",
+            "\\thumbnails",
+            "iconcache",
+            "\\windows\\",
+            "\\program files",
+        )
+        _OCR_PRIORITY_TOKENS = (
+            "screenshot",
+            "\\desktop\\",
+            "\\pictures\\",
+            "\\downloads\\",
+            "\\documents\\",
+            "\\onedrive\\",
+            "whatsapp",
+            "telegram",
+        )
+        try:
+            _raw_ocr_cap = (os.environ.get("WFT_OCR_MAX_IMAGES") or "5000").strip()
+            max_ocr_images = int(_raw_ocr_cap)
+        except Exception:
+            max_ocr_images = 5000
+
+        raw_candidate_images: List[Tuple[int, int, Path, str]] = []
+        for p, lpath in scan_items:
+            if p.suffix.lower() not in self.IMAGE_EXTENSIONS:
+                continue
+            is_carved = lpath.startswith("[Carved]")
+            norm_lp = lpath.replace("/", "\\").lower()
+            norm_sp = str(p).replace("/", "\\").lower()
+            if not is_carved and any(tok in norm_lp or tok in norm_sp for tok in _OCR_SKIP_PATH_TOKENS):
+                continue
+            try:
+                st_sz = int(p.stat().st_size)
+            except OSError:
+                continue
+            if not is_carved and st_sz < 10240:
+                continue
+            if st_sz < 100:
+                continue
+            prio = 0 if any(tok in norm_lp or tok in norm_sp for tok in _OCR_PRIORITY_TOKENS) else 1
+            raw_candidate_images.append((prio, -st_sz, p, lpath))
+
+        # Prioritize high-value user folders/screenshots first, then larger images
+        raw_candidate_images.sort(key=lambda x: (x[0], x[1]))
+        candidate_images = [(p, lpath) for _, _, p, lpath in raw_candidate_images]
+        if max_ocr_images > 0 and len(candidate_images) > max_ocr_images * 2:
+            # Bound pre-processing work while allowing headroom for dimension filtering & SHA dedupe
+            candidate_images = candidate_images[: max_ocr_images * 2]
 
         ocr_records: List[Dict[str, Any]] = []
         seen_ocr_keys: Set[Tuple[str, str]] = set()
@@ -2147,9 +2782,12 @@ class FileEnrichmentEngine:
                     ):
                         return None
                     st_size = img_path.stat().st_size
+                    is_carved = logical_path.startswith("[Carved]")
                     if st_size < 100:
                         return None
-                    if is_standard_rapidocr and logical_path.startswith("[Carved]") and st_size < 16384:
+                    if not is_carved and st_size < 10240:
+                        return None
+                    if is_standard_rapidocr and is_carved and st_size < 16384:
                         return None
                     dim_str = "unknown"
                     try:
@@ -2157,7 +2795,9 @@ class FileEnrichmentEngine:
                             w, h = img.size
                             if (w < 30 and h < 30) or (w * h < 1200):
                                 return None
-                            if is_standard_rapidocr and logical_path.startswith("[Carved]") and (w < 80 or h < 40 or (w * h < 6400)):
+                            if not is_carved and (w < 200 or h < 80):
+                                return None
+                            if is_standard_rapidocr and is_carved and (w < 80 or h < 40 or (w * h < 6400)):
                                 return None
                             dim_str = f"{w}x{h}"
                     except Exception:
@@ -2175,10 +2815,12 @@ class FileEnrichmentEngine:
             else:
                 prepped = [r for r in (_prep_image(it) for it in candidate_images) if r is not None]
 
-            # Group by unique SHA-256 so duplicate images are only OCR'd once
+            # Group by unique SHA-256 so duplicate images are only OCR'd once (respecting WFT_OCR_MAX_IMAGES cap)
             unique_sha_samples: Dict[str, Path] = {}
             for img_path, _lpath, _dim, sha256 in prepped:
                 if sha256 not in unique_sha_samples:
+                    if max_ocr_images > 0 and len(unique_sha_samples) >= max_ocr_images:
+                        break
                     unique_sha_samples[sha256] = img_path
 
             if unique_sha_samples:
@@ -2455,10 +3097,14 @@ class FileEnrichmentEngine:
         scan_items = self._collect_scan_files(target_dir, vfs_lookup, mft_lookup)
         precollected = (vfs_lookup, mft_lookup, scan_items)
 
+        yara_workers = max(1, workers // 2)
+        stinger_workers = max(1, workers // 4)
+        ocr_workers = max(1, workers // 4)
+
         def _run_yara_or_hash() -> Tuple[str, Optional[int]]:
             if enable_yara:
                 yara_hits, _ = self.scan_yara(
-                    target_dir=target_dir, max_workers=workers, _precollected=precollected
+                    target_dir=target_dir, max_workers=yara_workers, _precollected=precollected
                 )
                 if callable(progress_hook):
                     try:
@@ -2467,7 +3113,7 @@ class FileEnrichmentEngine:
                         pass
                 return ("artifact_yara_hits", yara_hits)
             self._hash_all_files_only(
-                target_dir=target_dir, max_workers=workers, _precollected=precollected
+                target_dir=target_dir, max_workers=yara_workers, _precollected=precollected
             )
             if callable(progress_hook):
                 try:
@@ -2479,7 +3125,7 @@ class FileEnrichmentEngine:
         tasks_to_run: List[Any] = [_run_yara_or_hash]
         if enable_stinger:
             def _run_stinger_task() -> Tuple[str, int]:
-                st_hits = self.scan_stinger(target_dir=target_dir, max_workers=workers, _precollected=precollected)
+                st_hits = self.scan_stinger(target_dir=target_dir, max_workers=stinger_workers, _precollected=precollected)
                 if callable(progress_hook):
                     try:
                         progress_hook(79, f"Trellix Stinger & PE Heuristics complete ({st_hits} detections).")
@@ -2490,7 +3136,7 @@ class FileEnrichmentEngine:
             tasks_to_run.append(_run_stinger_task)
         if enable_ocr:
             def _run_ocr_task() -> Tuple[str, int]:
-                ocr_cnt = self.scan_ocr(target_dir=target_dir, max_workers=workers, _precollected=precollected)
+                ocr_cnt = self.scan_ocr(target_dir=target_dir, max_workers=ocr_workers, _precollected=precollected)
                 if callable(progress_hook):
                     try:
                         progress_hook(82, f"RapidOCR image text extraction complete ({ocr_cnt} images with text).")

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -32,7 +33,16 @@ from backend.db.engine import (
     log_processing_event,
     scan_keywords_for_case,
 )
-from backend.db.schema import sync_artifact_registry_counts
+from backend.db.schema import (
+    clean_legacy_synthetic_mft,
+    drop_materialized_views,
+    materialize_heavy_views,
+    sync_artifact_registry_counts,
+)
+try:
+    from backend.db import query_cache as _query_cache
+except Exception:
+    _query_cache = None
 from backend.orchestrator.enrichment import FileEnrichmentEngine
 from backend.orchestrator.ez_runner import EZToolRunner
 from backend.orchestrator.normalizer import TimelineNormalizer
@@ -1061,7 +1071,7 @@ class ProcessingPipeline:
                     [str(hs_bin), "-i", str(prof_dir), "-o", str(out_base), "-f", "jsonl"],
                     capture_output=True,
                     text=True,
-                    timeout=None,
+                    timeout=3600,
                     check=False,
                 )
                 jsonl_path = Path(f"{out_base}.jsonl")
@@ -1221,6 +1231,7 @@ class ProcessingPipeline:
         should_run_carving: bool,
         workers: int,
         progress_callback: Optional[Callable[..., None]] = None,
+        concurrent_mode: bool = False,
     ) -> Dict[str, Any]:
         """Lazy-import and execute BulkExtractorRunner when opted-in (`F27`)."""
         if not should_run:
@@ -1255,15 +1266,21 @@ class ProcessingPipeline:
                 db_manager=DuckDBManager,
                 log_fn=self._log,
             )
+            last_logged_bucket = [-1]
+
             def _be_progress_hook(pct: int, msg: str) -> None:
-                # Map bulk_extractor's own 0-100% scan progress onto the case band (70-98%).
+                # Log every 10% and append `| bulk_extractor NN%` to status without driving the main progress bar.
                 try:
-                    self._update_status(
-                        "RUNNING",
-                        min(98, 70 + int(max(0, min(100, pct)) * 0.28)),
-                        msg,
-                        progress_callback=progress_callback,
-                    )
+                    clamped = max(0, min(100, int(pct)))
+                    bucket = clamped // 10
+                    if bucket > last_logged_bucket[0]:
+                        last_logged_bucket[0] = bucket
+                        self._log(f"[BulkExtractor] Progress: {clamped}% ({msg})")
+                    with _JOBS_LOCK:
+                        cur_job = PIPELINE_JOBS.get(self.case_id)
+                        if cur_job and cur_job.get("status") == "RUNNING":
+                            base_step = re.sub(r"\s*\|\s*bulk_extractor\s+\d+%\s*$", "", str(cur_job.get("current_step") or ""))
+                            cur_job["current_step"] = f"{base_step} | bulk_extractor {clamped}%"
                 except Exception:
                     pass
 
@@ -1273,6 +1290,7 @@ class ProcessingPipeline:
                 max_workers=workers,
                 enable_carving=should_run_carving,
                 progress_hook=_be_progress_hook,
+                concurrent_mode=concurrent_mode,
             )
             rows = _extract_row_count(be_res)
             dur = int((time.time() - t0) * 1000)
@@ -1605,6 +1623,10 @@ class ProcessingPipeline:
             configured_threads = DuckDBManager.configure_threads(self.case_id, workers)
             with DuckDBManager.get_lock(self.case_id):
                 fresh_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
+                try:
+                    drop_materialized_views(fresh_conn)
+                except Exception as drop_mv_err:
+                    self._log(f"Notice dropping stale materialized views at pipeline start: {drop_mv_err}", "WARNING")
                 if hasattr(self.enricher, "conn"):
                     self.enricher.conn = fresh_conn
                 if hasattr(self.normalizer, "_ensure_open_conn"):
@@ -1662,7 +1684,7 @@ class ProcessingPipeline:
             )
 
             # -------------------------------------------------------------
-            # STEP 2: Evidence Extraction (+ optional VSS)
+            # STEP 2: Evidence Extraction (+ optional VSS & Early Bulk Extractor)
             # -------------------------------------------------------------
             IMAGE_EXTENSIONS = {
                 ".e01", ".ex01", ".vhdx", ".vhd", ".vmdk", ".raw", ".dd", ".img", ".iso",
@@ -1670,6 +1692,54 @@ class ProcessingPipeline:
             ARCHIVE_EXTENSIONS = {
                 ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz",
             }
+
+            bg_pool = ThreadPoolExecutor(max_workers=4)
+            f_be = None
+            f_dc = None
+            be_submitted = False
+
+            # Early bulk_extractor start: launch before extraction when source is an image or folder path
+            # so bulk_extractor scans raw evidence concurrently with VFS extraction & parsing.
+            early_be_enabled = (os.environ.get("WFT_BE_EARLY_START", "1").strip() != "0")
+            if should_run_bulk_extractor and early_be_enabled and norm_source_type in {"image", "folder"} and clean_source_path:
+                try:
+                    resolved_early = Path(clean_source_path).resolve()
+                    early_be_target: Optional[Path] = None
+                    if resolved_early.exists():
+                        if norm_source_type == "folder":
+                            early_be_target = resolved_early
+                        elif norm_source_type == "image":
+                            if resolved_early.is_dir():
+                                c_imgs = [
+                                    child
+                                    for child in sorted(resolved_early.iterdir())
+                                    if child.is_file() and child.suffix.lower() in IMAGE_EXTENSIONS
+                                ]
+                                e01_c = [c for c in c_imgs if c.suffix.lower() in {".e01", ".ex01"}]
+                                t_img = e01_c[0] if e01_c else (c_imgs[0] if c_imgs else None)
+                                early_be_target = t_img if t_img else resolved_early
+                            else:
+                                early_be_target = resolved_early
+                    if early_be_target is not None:
+                        self._log(
+                            f"[Pipeline] Early-starting bulk_extractor concurrently with extraction on: {early_be_target}"
+                        )
+                        _early_target_ref = early_be_target
+
+                        def _early_be_worker() -> Dict[str, Any]:
+                            return self._run_bulk_extractor_stage(
+                                should_run_bulk_extractor,
+                                _early_target_ref,
+                                should_run_carving,
+                                workers,
+                                progress_callback=progress_callback,
+                                concurrent_mode=True,
+                            )
+
+                        f_be = bg_pool.submit(_early_be_worker)
+                        be_submitted = True
+                except Exception as early_be_err:
+                    self._log(f"Notice: early bulk_extractor start skipped ({early_be_err}); will launch in Step 3.", "WARNING")
 
             self._update_status(
                 "RUNNING",
@@ -1866,14 +1936,29 @@ class ProcessingPipeline:
             def _ez_and_fallbacks_worker() -> Tuple[Dict[str, int], Dict[str, int], Dict[str, int]]:
                 ez_r = self._run_ez_stage(selected_set=selected_set, workers=workers, enable_hindsight=enable_hindsight)
                 _advance_step3_progress(4, f"EZ Tools completed ({sum(ez_r.values())} rows). Running Native OS Fallbacks...")
-                nfp_r = self._run_native_fallbacks_stage(selected_set=selected_set, workers=workers)
-                _advance_step3_progress(3, f"Native OS & Registry parsers completed ({sum(nfp_r.values())} rows)...")
-                hs_r = self._run_hindsight_stage(
-                    selected_set=selected_set,
-                    enable_hindsight=enable_hindsight,
-                    ez_results=ez_r,
-                    workers=workers,
-                )
+                # Run NativeFallbackParser and Hindsight (if not already produced by EZ) concurrently
+                if "raw_hindsight" in ez_r or not enable_hindsight or (selected_set is not None and not (selected_set & HINDSIGHT_IDS)):
+                    nfp_r = self._run_native_fallbacks_stage(selected_set=selected_set, workers=workers)
+                    _advance_step3_progress(3, f"Native OS & Registry parsers completed ({sum(nfp_r.values())} rows)...")
+                    hs_r = self._run_hindsight_stage(
+                        selected_set=selected_set,
+                        enable_hindsight=enable_hindsight,
+                        ez_results=ez_r,
+                        workers=workers,
+                    )
+                else:
+                    with ThreadPoolExecutor(max_workers=2) as post_ez_pool:
+                        f_nfp = post_ez_pool.submit(self._run_native_fallbacks_stage, selected_set, max(1, workers // 2))
+                        f_hs = post_ez_pool.submit(
+                            self._run_hindsight_stage,
+                            selected_set,
+                            enable_hindsight,
+                            ez_r,
+                            max(1, workers // 2),
+                        )
+                        nfp_r = f_nfp.result()
+                        hs_r = f_hs.result()
+                    _advance_step3_progress(3, f"Native OS & Registry parsers completed ({sum(nfp_r.values())} rows)...")
                 return ez_r, nfp_r, hs_r
 
             def _regripper_worker() -> Dict[str, Any]:
@@ -1897,6 +1982,7 @@ class ProcessingPipeline:
                     should_run_carving,
                     workers,
                     progress_callback=progress_callback,
+                    concurrent_mode=True,
                 )
                 if should_run_bulk_extractor:
                     _advance_step3_progress(4, f"Bulk Extractor completed ({_extract_row_count(be_r)} features)...")
@@ -1912,6 +1998,9 @@ class ProcessingPipeline:
                     _advance_step3_progress(4, f"Data Carver completed ({_extract_row_count(dc_r)} carved files)...")
                 return dc_r
 
+            kw_workers = max(1, workers // 4)
+            enr_workers = max(1, workers // 2)
+
             def _keyword_indexing_worker(stage_label: str = "Stage 3") -> Dict[str, Any]:
                 k_res: Dict[str, Any] = {"keywords_scanned": 0, "total_hits": 0}
                 t_kw = time.time()
@@ -1920,11 +2009,11 @@ class ProcessingPipeline:
                         kw_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
                         kw_cnt = int(kw_conn.cursor().execute("SELECT COUNT(*) FROM case_keywords;").fetchone()[0] or 0)
                     if kw_cnt > 0:
-                        self._log(f"Running parallel keyword indexing ({stage_label}) across {kw_cnt} keywords...")
+                        self._log(f"Running parallel keyword indexing ({stage_label}) across {kw_cnt} keywords (workers={kw_workers})...")
                         kw_scan_out = _call_with_supported_kwargs(
                             scan_keywords_for_case,
                             self.case_id,
-                            max_workers=workers,
+                            max_workers=kw_workers,
                         )
                         if isinstance(kw_scan_out, dict):
                             k_res.update(kw_scan_out)
@@ -1957,8 +2046,9 @@ class ProcessingPipeline:
                     )
                     return k_res
 
-            bg_pool = ThreadPoolExecutor(max_workers=4)
-            f_be = bg_pool.submit(_be_worker) if should_run_bulk_extractor else None
+            if should_run_bulk_extractor and not be_submitted:
+                f_be = bg_pool.submit(_be_worker)
+                be_submitted = True
             f_dc = bg_pool.submit(_dc_worker) if should_run_carving else None
 
             # Execute structured parsers concurrently across the 32-thread pool
@@ -2010,7 +2100,7 @@ class ProcessingPipeline:
                         enable_stinger=eff_stinger,
                         enable_ocr=eff_ocr,
                         enable_ioc=eff_ioc,
-                        max_workers=workers,
+                        max_workers=enr_workers,
                         progress_hook=_on_enrich_progress,
                     )
                     res_dict = _extract_table_counts_dict(enr_raw) if isinstance(enr_raw, dict) else {}
@@ -2098,14 +2188,180 @@ class ProcessingPipeline:
             )
 
             # -------------------------------------------------------------
-            # STEP 5b: Artifact Registry Synchronization (+ Incremental Search)
+            # STEP 5b: Incremental Keyword Rescan (for BE / Carver tables & carved dirs)
+            # -------------------------------------------------------------
+            has_case_keywords = False
+            try:
+                with DuckDBManager.get_lock(self.case_id):
+                    kw_check_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
+                    has_case_keywords = (
+                        int(kw_check_conn.cursor().execute("SELECT COUNT(*) FROM case_keywords;").fetchone()[0] or 0) > 0
+                    )
+            except Exception:
+                has_case_keywords = bool(keyword_res.get("keywords_scanned", 0) or keyword_res.get("total_hits", 0))
+            if (be_rows > 0 or carved_rows > 0) and has_case_keywords:
+                t_kw_inc = time.time()
+                try:
+                    be_carver_tables = [
+                        "parsed_bulk_extractor_features",
+                        "parsed_bulk_extractor_histograms",
+                        "parsed_bulk_extractor_carved_files",
+                        "parsed_carved_files",
+                    ]
+                    be_out_dir_raw = (
+                        bulk_extractor_res.get("output_dir")
+                        if isinstance(bulk_extractor_res, dict)
+                        else None
+                    )
+                    be_out_path = Path(be_out_dir_raw) if be_out_dir_raw else (self.case_dir / "bulk_extractor_out")
+                    inc_raw_dirs = [self.case_dir / "carved", be_out_path]
+                    kw_inc_out = _call_with_supported_kwargs(
+                        scan_keywords_for_case,
+                        self.case_id,
+                        max_workers=kw_workers,
+                        only_tables=be_carver_tables,
+                        raw_scan_dirs=inc_raw_dirs,
+                    )
+                    if isinstance(kw_inc_out, dict):
+                        keyword_res = kw_inc_out
+                    elif isinstance(kw_inc_out, (int, float)):
+                        keyword_res["total_hits"] = int(kw_inc_out)
+                    self._record_stage_telemetry(
+                        "Pipeline:KeywordSearch",
+                        "scan_keywords_for_case (incremental BE/carver)",
+                        "SUCCESS",
+                        rows=int(keyword_res.get("total_hits", 0) or 0),
+                        duration_ms=int((time.time() - t_kw_inc) * 1000),
+                    )
+                except Exception as kw_inc_err:
+                    self._record_stage_telemetry(
+                        "Pipeline:KeywordSearch",
+                        "scan_keywords_for_case (incremental BE/carver)",
+                        "WARNING",
+                        duration_ms=int((time.time() - t_kw_inc) * 1000),
+                        exit_code=1,
+                        error=str(kw_inc_err),
+                    )
+
+            # -------------------------------------------------------------
+            # STEP 5c: Finalize — Schema Views, Legacy Cleanup, MFT Index,
+            # Materialized Views, Registry Sync, Cache Invalidation & Warmup
             # -------------------------------------------------------------
             self._update_status(
                 "RUNNING",
                 93,
-                "Synchronizing artifact registry...",
+                "Finalizing case views, indexes and artifact registry...",
                 progress_callback=progress_callback,
             )
+
+            # 1. init_case_db(force=True)
+            t_fin = time.time()
+            try:
+                _call_with_supported_kwargs(init_case_db, self.case_id, force=True)
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:InitSchema",
+                    "init_case_db(force=True)",
+                    "SUCCESS",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:InitSchema",
+                    "init_case_db(force=True)",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
+
+            # 2. clean_legacy_synthetic_mft
+            t_fin = time.time()
+            try:
+                with DuckDBManager.get_lock(self.case_id):
+                    fin_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
+                    cleaned_mft = clean_legacy_synthetic_mft(fin_conn)
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:CleanLegacyMFT",
+                    "clean_legacy_synthetic_mft",
+                    "SUCCESS",
+                    rows=int(cleaned_mft or 0),
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:CleanLegacyMFT",
+                    "clean_legacy_synthetic_mft",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
+
+            # 3. Index raw_mft(ParentPath) if under 50M rows
+            t_fin = time.time()
+            try:
+                indexed_rows = 0
+                idx_status = "SKIPPED"
+                with DuckDBManager.get_lock(self.case_id):
+                    fin_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
+                    fin_cur = fin_conn.cursor()
+                    mft_cols = {
+                        r[0]
+                        for r in fin_cur.execute(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_schema = 'main' AND table_name = 'raw_mft';"
+                        ).fetchall()
+                    }
+                    if "ParentPath" in mft_cols:
+                        mft_cnt = int(fin_cur.execute("SELECT COUNT(*) FROM raw_mft;").fetchone()[0] or 0)
+                        if 0 < mft_cnt < 50_000_000:
+                            fin_cur.execute(
+                                "CREATE INDEX IF NOT EXISTS idx_raw_mft_parentpath ON raw_mft(ParentPath);"
+                            )
+                            indexed_rows = mft_cnt
+                            idx_status = "SUCCESS"
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:MftIndex",
+                    "CREATE INDEX idx_raw_mft_parentpath",
+                    idx_status,
+                    rows=indexed_rows,
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:MftIndex",
+                    "CREATE INDEX idx_raw_mft_parentpath",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
+
+            # 4. materialize_heavy_views
+            t_fin = time.time()
+            try:
+                with DuckDBManager.get_lock(self.case_id):
+                    fin_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
+                    mat_res = materialize_heavy_views(fin_conn)
+                mat_count = len(mat_res) if isinstance(mat_res, dict) else int(mat_res or 0)
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:MaterializeViews",
+                    "materialize_heavy_views",
+                    "SUCCESS",
+                    rows=mat_count,
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:MaterializeViews",
+                    "materialize_heavy_views",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
+
+            # 5. sync_artifact_registry_counts
             t_sync = time.time()
             try:
                 with DuckDBManager.get_lock(self.case_id):
@@ -2129,47 +2385,52 @@ class ProcessingPipeline:
                     error=str(sync_err),
                 )
 
-            # If background scanners (Bulk Extractor / Data Carver) produced new features, run an incremental keyword scan
-            has_case_keywords = False
+            # 6. query_cache.invalidate
+            t_fin = time.time()
             try:
-                with DuckDBManager.get_lock(self.case_id):
-                    kw_check_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
-                    has_case_keywords = (
-                        int(kw_check_conn.cursor().execute("SELECT COUNT(*) FROM case_keywords;").fetchone()[0] or 0) > 0
-                    )
-            except Exception:
-                has_case_keywords = bool(keyword_res.get("keywords_scanned", 0) or keyword_res.get("total_hits", 0))
-            if (be_rows > 0 or carved_rows > 0) and has_case_keywords:
-                t_kw_inc = time.time()
-                try:
-                    kw_inc_out = _call_with_supported_kwargs(
-                        scan_keywords_for_case,
-                        self.case_id,
-                        max_workers=workers,
-                    )
-                    if isinstance(kw_inc_out, dict):
-                        keyword_res = kw_inc_out
-                    elif isinstance(kw_inc_out, (int, float)):
-                        keyword_res["total_hits"] = int(kw_inc_out)
-                    with DuckDBManager.get_lock(self.case_id):
-                        sync_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
-                        sync_artifact_registry_counts(sync_conn, case_id=self.case_id)
-                    self._record_stage_telemetry(
-                        "Pipeline:KeywordSearch",
-                        "scan_keywords_for_case (incremental)",
-                        "SUCCESS",
-                        rows=int(keyword_res.get("total_hits", 0) or 0),
-                        duration_ms=int((time.time() - t_kw_inc) * 1000),
-                    )
-                except Exception as kw_inc_err:
-                    self._record_stage_telemetry(
-                        "Pipeline:KeywordSearch",
-                        "scan_keywords_for_case (incremental)",
-                        "WARNING",
-                        duration_ms=int((time.time() - t_kw_inc) * 1000),
-                        exit_code=1,
-                        error=str(kw_inc_err),
-                    )
+                if _query_cache is not None:
+                    _query_cache.invalidate(self.case_id)
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:CacheInvalidate",
+                    "query_cache.invalidate",
+                    "SUCCESS",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:CacheInvalidate",
+                    "query_cache.invalidate",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
+
+            # 7. Optional dashboard cache warmup (when API module is already loaded)
+            t_fin = time.time()
+            try:
+                warmed = False
+                if os.environ.get("WFT_WARM_DASHBOARD", "1").strip() != "0" and "backend.main" in sys.modules:
+                    _main_mod = sys.modules.get("backend.main")
+                    _dash_fn = getattr(_main_mod, "get_dashboard_summary", None)
+                    if callable(_dash_fn):
+                        _dash_fn(self.case_id)
+                        warmed = True
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:WarmDashboard",
+                    "warm_dashboard_cache",
+                    "SUCCESS" if warmed else "SKIPPED",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                )
+            except Exception as fin_err:
+                self._record_stage_telemetry(
+                    "Pipeline:Finalize:WarmDashboard",
+                    "warm_dashboard_cache",
+                    "WARNING",
+                    duration_ms=int((time.time() - t_fin) * 1000),
+                    exit_code=1,
+                    error=str(fin_err),
+                )
 
             # -------------------------------------------------------------
             # STEP 6: Final Wrap-up
@@ -2229,6 +2490,12 @@ class ProcessingPipeline:
             }
 
         except Exception as exc:
+            try:
+                _bp = locals().get("bg_pool")
+                if _bp is not None:
+                    _bp.shutdown(wait=False)
+            except Exception:
+                pass
             duration_ms = int((time.time() - pipeline_start) * 1000)
             try:
                 self._record_stage_telemetry(

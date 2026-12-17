@@ -1572,7 +1572,14 @@ class DataCarver:
         if not cand_files:
             return set()
 
+        try:
+            from backend.utils import hash_cache as _hc
+        except ImportError:
+            _hc = None
+
         def _hash_one(p: Path) -> Optional[str]:
+            if _hc is not None:
+                return _hc.sha256_file(p)
             try:
                 h = hashlib.sha256()
                 with open(p, "rb") as f:

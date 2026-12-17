@@ -4,6 +4,7 @@ Introspects populated raw_* forensic tables in case.duckdb, extracts chronologic
 timestamps into master_timeline, and normalizes high-value indicators into entity_connections.
 Zero stubs, full SQL execution, and schema-introspecting design.
 """
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,22 +23,78 @@ class _NoopCursorResult:
         return (0,)
 
 
+class _RowCountResult:
+    def __init__(self, count: int) -> None:
+        self._count = int(count)
+
+    def fetchall(self) -> List[Any]:
+        return [(self._count,)]
+
+    def fetchone(self) -> Optional[Any]:
+        return (self._count,)
+
+
+_TL_COUNT_RE = re.compile(
+    r"^\s*SELECT\s+COUNT\s*\(\s*\*\s*\)\s+FROM\s+master_timeline\s+WHERE\s+source_table\s*=\s*'[^']+'\s*;?\s*$",
+    re.IGNORECASE,
+)
+_EC_COUNT_RE = re.compile(
+    r"^\s*SELECT\s+COUNT\s*\(\s*\*\s*\)\s+FROM\s+entity_connections\s+WHERE\s+source_table\s*=\s*'[^']+'\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
 class TimelineConnectionProxy:
     """
-    Lightweight wrapper that skips entity_connections table population during
-    forensic normalization while delegating all real SELECT/DESCRIBE/timeline queries.
+    Wrapper around DuckDB connection/cursor that:
+      1. Optionally skips entity_connections inserts when populate_entities=False.
+      2. Tracks exact row counts returned by DuckDB's INSERT INTO master_timeline /
+         entity_connections statements so handlers avoid redundant full-table COUNT(*) scans.
     """
-    def __init__(self, conn: Any) -> None:
+    def __init__(self, conn: Any, populate_entities: bool = True, state: Optional[Dict[str, Any]] = None) -> None:
         self._conn = conn
+        self._populate_entities = populate_entities
+        self._state = state if state is not None else {"in_handler": False, "tl": 0, "ec": 0}
+
+    def reset_handler_counts(self) -> None:
+        self._state["tl"] = 0
+        self._state["ec"] = 0
+
+    def set_in_handler(self, active: bool) -> None:
+        self._state["in_handler"] = bool(active)
+
+    def get_handler_counts(self) -> Tuple[int, int]:
+        return (int(self._state["tl"]), int(self._state["ec"]))
 
     def execute(self, sql: Any, *args: Any, **kwargs: Any) -> Any:
         sql_str = str(sql)
-        if "INSERT INTO entity_connections" in sql_str:
+        if not self._populate_entities and "INSERT INTO entity_connections" in sql_str:
             return _NoopCursorResult()
+        if self._state["in_handler"]:
+            if not args and not kwargs:
+                if _TL_COUNT_RE.match(sql_str):
+                    return _RowCountResult(self._state["tl"])
+                if _EC_COUNT_RE.match(sql_str):
+                    return _RowCountResult(self._state["ec"])
+            is_tl_ins = "INSERT INTO master_timeline" in sql_str
+            is_ec_ins = "INSERT INTO entity_connections" in sql_str
+            res = self._conn.execute(sql, *args, **kwargs)
+            if is_tl_ins or is_ec_ins:
+                try:
+                    row = res.fetchone()
+                    added = int(row[0] or 0) if row else 0
+                except Exception:
+                    added = 0
+                if is_tl_ins:
+                    self._state["tl"] += added
+                else:
+                    self._state["ec"] += added
+                return _RowCountResult(added)
+            return res
         return self._conn.execute(sql, *args, **kwargs)
 
     def cursor(self) -> "TimelineConnectionProxy":
-        return TimelineConnectionProxy(self._conn.cursor())
+        return TimelineConnectionProxy(self._conn.cursor(), populate_entities=self._populate_entities, state=self._state)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._conn, name)
@@ -62,7 +119,7 @@ class TimelineNormalizer:
                 )
             except Exception:
                 pass
-        self.conn = real_conn if populate_entities else TimelineConnectionProxy(real_conn)
+        self.conn = TimelineConnectionProxy(real_conn, populate_entities=populate_entities)
 
     @staticmethod
     def _valid_ts_sql(expr: str) -> str:
@@ -871,104 +928,128 @@ class TimelineNormalizer:
         # Collect available 8-timestamp columns across $SI (0x10) and $FN (0x30)
         # Canonical DFIR / SleuthKit mactime: M=Modified, A=Accessed, C=Entry/Metadata Changed, B=Born/Created
         ts_specs = [
-            ("$SI", "lastmodified0x10", 1, 0, 0, 0, "Modified", 1),
-            ("$SI", "lastaccess0x10", 0, 1, 0, 0, "Accessed", 2),
-            ("$SI", "created0x10", 0, 0, 0, 1, "Created", 3),
-            ("$SI", "lastrecordchange0x10", 0, 0, 1, 0, "Entry Modified", 4),
-            ("$FN", "lastmodified0x30", 1, 0, 0, 0, "Modified", 1),
-            ("$FN", "lastaccess0x30", 0, 1, 0, 0, "Accessed", 2),
-            ("$FN", "created0x30", 0, 0, 0, 1, "Created", 3),
-            ("$FN", "lastrecordchange0x30", 0, 0, 1, 0, "Entry Modified", 4),
+            ("$SI", "lastmodified0x10", 1, 0, 0, 0),
+            ("$SI", "lastaccess0x10", 0, 1, 0, 0),
+            ("$SI", "created0x10", 0, 0, 0, 1),
+            ("$SI", "lastrecordchange0x10", 0, 0, 1, 0),
+            ("$FN", "lastmodified0x30", 1, 0, 0, 0),
+            ("$FN", "lastaccess0x30", 0, 1, 0, 0),
+            ("$FN", "created0x30", 0, 0, 0, 1),
+            ("$FN", "lastrecordchange0x30", 0, 0, 1, 0),
         ]
+        selected_ts_cols: List[str] = []
         union_branches = []
-        for family, col_key, m_f, a_f, c_f, b_f, label, ord_idx in ts_specs:
+        for family, col_key, m_f, a_f, c_f, b_f in ts_specs:
             actual_col = cols.get(col_key)
             if not actual_col:
                 continue
+            if actual_col not in selected_ts_cols:
+                selected_ts_cols.append(actual_col)
             col_ref = f'b."{actual_col}"'
             union_branches.append(f"""
                 SELECT
-                    b._src_row_id,
-                    b._fname,
-                    b._parent,
-                    b._full_path,
-                    b._base_summary,
+                    b._rid,
                     '{family}' AS attr_family,
                     TRY_CAST({col_ref} AS TIMESTAMP) AS ts_val,
                     {m_f} AS m_flag,
                     {a_f} AS a_flag,
                     {c_f} AS c_flag,
-                    {b_f} AS b_flag,
-                    '{label}' AS role_label,
-                    {ord_idx} AS role_ord
+                    {b_f} AS b_flag
                 FROM mft_base b
                 WHERE {self._valid_ts_sql(col_ref)}
             """)
 
         if union_branches:
+            ts_col_select_sql = "".join(f', "{c}"' for c in selected_ts_cols)
             unpivot_sql = "\nUNION ALL\n".join(union_branches)
-            timeline_sql = f"""
-            INSERT INTO master_timeline (
-                timeline_id,
-                timestamp_utc,
-                timestamp_type,
-                macb,
-                category,
-                artifact_name,
-                primary_entity,
-                secondary_entity,
-                summary,
-                source_table,
-                source_row_id,
-                source_file
-            )
-            WITH mft_base AS (
-                SELECT
-                    {row_id_expr} AS _src_row_id,
-                    {fname_expr} AS _fname,
-                    {parent_expr} AS _parent,
-                    {full_path_expr} AS _full_path,
-                    ({del_prefix_expr} || {kind_expr} || {fname_expr} || {size_meta_expr} || {timestomp_suffix_expr}) AS _base_summary,
-                    *
-                FROM "{table_name}"
-                WHERE "{filename_col}" IS NOT NULL AND TRIM(CAST("{filename_col}" AS VARCHAR)) != ''
-            ),
-            mft_unpivoted AS (
-                {unpivot_sql}
-            ),
-            mft_grouped AS (
-                SELECT
-                    _src_row_id,
-                    _fname,
-                    _parent,
-                    _full_path,
-                    _base_summary,
-                    attr_family,
-                    ts_val,
-                    (CASE WHEN MAX(m_flag) = 1 THEN 'M' ELSE '.' END) ||
-                    (CASE WHEN MAX(a_flag) = 1 THEN 'A' ELSE '.' END) ||
-                    (CASE WHEN MAX(c_flag) = 1 THEN 'C' ELSE '.' END) ||
-                    (CASE WHEN MAX(b_flag) = 1 THEN 'B' ELSE '.' END) AS macb_str,
-                    string_agg(DISTINCT role_label, '/' ORDER BY role_label) AS roles_str
-                FROM mft_unpivoted
-                GROUP BY _src_row_id, _fname, _parent, _full_path, _base_summary, attr_family, ts_val
-            )
-            SELECT
-                nextval('seq_timeline_id'),
-                ts_val,
-                attr_family || ' ' || roles_str || ' [' || macb_str || ']',
-                macb_str,
-                'OPERATING SYSTEM',
-                '$MFT',
-                _fname,
-                _parent,
-                _base_summary || ' [' || attr_family || ' ' || macb_str || ']',
-                '{table_name}',
-                _src_row_id,
-                _full_path
-            FROM mft_grouped;
-            """
-            cursor.execute(timeline_sql)
+            try:
+                chunk_size = max(50_000, int(os.environ.get("WFT_MFT_NORM_CHUNK", "250000")))
+            except Exception:
+                chunk_size = 250_000
+
+            bounds = cursor.execute(f'SELECT MIN(rowid), MAX(rowid) FROM "{table_name}";').fetchone()
+            if bounds and bounds[0] is not None and bounds[1] is not None:
+                min_rid, max_rid = int(bounds[0]), int(bounds[1])
+                lo = min_rid
+                while lo <= max_rid:
+                    hi = lo + chunk_size
+                    timeline_sql = f"""
+                    INSERT INTO master_timeline (
+                        timeline_id,
+                        timestamp_utc,
+                        timestamp_type,
+                        macb,
+                        category,
+                        artifact_name,
+                        primary_entity,
+                        secondary_entity,
+                        summary,
+                        source_table,
+                        source_row_id,
+                        source_file
+                    )
+                    WITH mft_base AS (
+                        SELECT
+                            rowid AS _rid,
+                            {row_id_expr} AS _src_row_id,
+                            {fname_expr} AS _fname,
+                            {parent_expr} AS _parent,
+                            {full_path_expr} AS _full_path,
+                            ({del_prefix_expr} || {kind_expr} || {fname_expr} || {size_meta_expr} || {timestomp_suffix_expr}) AS _base_summary
+                            {ts_col_select_sql}
+                        FROM "{table_name}"
+                        WHERE rowid >= {lo} AND rowid < {hi}
+                          AND "{filename_col}" IS NOT NULL AND TRIM(CAST("{filename_col}" AS VARCHAR)) != ''
+                    ),
+                    mft_unpivoted AS (
+                        {unpivot_sql}
+                    ),
+                    mft_grouped AS (
+                        SELECT
+                            _rid,
+                            attr_family,
+                            ts_val,
+                            MAX(m_flag) AS m_f,
+                            MAX(a_flag) AS a_f,
+                            MAX(c_flag) AS c_f,
+                            MAX(b_flag) AS b_f
+                        FROM mft_unpivoted
+                        GROUP BY _rid, attr_family, ts_val
+                    )
+                    SELECT
+                        nextval('seq_timeline_id'),
+                        g.ts_val,
+                        g.attr_family || ' ' || concat_ws('/',
+                            CASE WHEN g.a_f = 1 THEN 'Accessed' END,
+                            CASE WHEN g.b_f = 1 THEN 'Created' END,
+                            CASE WHEN g.c_f = 1 THEN 'Entry Modified' END,
+                            CASE WHEN g.m_f = 1 THEN 'Modified' END
+                        ) || ' [' ||
+                            (CASE WHEN g.m_f = 1 THEN 'M' ELSE '.' END) ||
+                            (CASE WHEN g.a_f = 1 THEN 'A' ELSE '.' END) ||
+                            (CASE WHEN g.c_f = 1 THEN 'C' ELSE '.' END) ||
+                            (CASE WHEN g.b_f = 1 THEN 'B' ELSE '.' END) || ']',
+                        (CASE WHEN g.m_f = 1 THEN 'M' ELSE '.' END) ||
+                        (CASE WHEN g.a_f = 1 THEN 'A' ELSE '.' END) ||
+                        (CASE WHEN g.c_f = 1 THEN 'C' ELSE '.' END) ||
+                        (CASE WHEN g.b_f = 1 THEN 'B' ELSE '.' END),
+                        'OPERATING SYSTEM',
+                        '$MFT',
+                        b._fname,
+                        b._parent,
+                        b._base_summary || ' [' || g.attr_family || ' ' ||
+                            (CASE WHEN g.m_f = 1 THEN 'M' ELSE '.' END) ||
+                            (CASE WHEN g.a_f = 1 THEN 'A' ELSE '.' END) ||
+                            (CASE WHEN g.c_f = 1 THEN 'C' ELSE '.' END) ||
+                            (CASE WHEN g.b_f = 1 THEN 'B' ELSE '.' END) || ']',
+                        '{table_name}',
+                        b._src_row_id,
+                        b._full_path
+                    FROM mft_grouped g
+                    JOIN mft_base b ON b._rid = g._rid;
+                    """
+                    cursor.execute(timeline_sql)
+                    lo = hi
 
         # Entity Connections for high-signal user/executable/script/archive/document files (avoids WinSxS noise explosion while keeping deleted/user items)
         ref_ts = cols.get("lastmodified0x10") or cols.get("created0x10")
@@ -1982,14 +2063,18 @@ class TimelineNormalizer:
         table_name = "raw_usnjrnl"
         self._clear_table_normalizations(table_name)
 
-        filename_col = cols.get("name") or cols.get("filename", "Name")
-        ts_col = cols.get("updatetimestamp", "UpdateTimestamp")
-        reasons_col = cols.get("updatereasons", "UpdateReasons")
-        usn_col = cols.get("updatesequencenumber", "UpdateSequenceNumber")
-        row_id_col = cols.get("_row_id", "_row_id")
+        filename_col = cols.get("name") or cols.get("filename")
+        ts_col = cols.get("updatetimestamp") or cols.get("timestamp")
+        reasons_col = cols.get("updatereasons") or cols.get("reason")
+        usn_col = cols.get("updatesequencenumber") or cols.get("usn")
+        row_id_col = cols.get("_row_id")
 
         if not filename_col or not ts_col:
             return (0, 0)
+
+        row_id_expr = f'COALESCE("{row_id_col}", rowid, 0)' if row_id_col else "COALESCE(rowid, 0)"
+        reasons_expr = f'COALESCE(CAST("{reasons_col}" AS VARCHAR), \'\')' if reasons_col else "''"
+        usn_expr = f'COALESCE(CAST("{usn_col}" AS VARCHAR), \'\')' if usn_col else f"CAST({row_id_expr} AS VARCHAR)"
 
         timeline_sql = f"""
         INSERT INTO master_timeline (
@@ -2012,13 +2097,13 @@ class TimelineNormalizer:
             'OPERATING SYSTEM',
             'USN Change Journal ($J)',
             "{filename_col}",
-            COALESCE("{reasons_col}", ''),
-            'USN Reason: ' || COALESCE("{reasons_col}", '') || ' | USN: ' || COALESCE(CAST("{usn_col}" AS VARCHAR), ''),
+            {reasons_expr},
+            'USN Reason: ' || {reasons_expr} || ' | USN: ' || {usn_expr},
             '{table_name}',
-            "{row_id_col}",
+            {row_id_expr},
             '{table_name}'
         FROM "{table_name}"
-        WHERE TRY_CAST("{ts_col}" AS TIMESTAMP) IS NOT NULL;
+        WHERE {self._valid_ts_sql(f'"{ts_col}"')};
         """
         self.conn.execute(timeline_sql)
 
@@ -2034,21 +2119,31 @@ class TimelineNormalizer:
             context_label,
             timestamp_utc
         )
+        WITH usn_dedup AS (
+            SELECT
+                CASE
+                    WHEN LOWER(CAST("{filename_col}" AS VARCHAR)) LIKE '%.exe' THEN 'EXECUTABLE'
+                    ELSE 'FILE_NAME'
+                END AS entity_type,
+                UPPER(TRIM(CAST("{filename_col}" AS VARCHAR))) AS entity_value,
+                MIN({row_id_expr}) AS min_row_id,
+                ANY_VALUE({reasons_expr}) AS sample_reason,
+                MAX(CASE WHEN {self._valid_ts_sql(f'"{ts_col}"')} THEN TRY_CAST("{ts_col}" AS TIMESTAMP) ELSE NULL END) AS max_ts
+            FROM "{table_name}"
+            WHERE "{filename_col}" IS NOT NULL AND TRIM(CAST("{filename_col}" AS VARCHAR)) != ''
+            GROUP BY 1, 2
+        )
         SELECT
             nextval('seq_connection_id'),
-            CASE
-                WHEN LOWER(CAST("{filename_col}" AS VARCHAR)) LIKE '%.exe' THEN 'EXECUTABLE'
-                ELSE 'FILE_NAME'
-            END,
-            UPPER(TRIM(CAST("{filename_col}" AS VARCHAR))),
+            entity_type,
+            entity_value,
             'OPERATING SYSTEM',
             'USN Change Journal ($J)',
             '{table_name}',
-            "{row_id_col}",
-            'USN Record (' || COALESCE("{reasons_col}", '') || ')',
-            TRY_CAST("{ts_col}" AS TIMESTAMP)
-        FROM "{table_name}"
-        WHERE "{filename_col}" IS NOT NULL AND TRIM(CAST("{filename_col}" AS VARCHAR)) != '';
+            min_row_id,
+            'USN Record (' || sample_reason || ')',
+            max_ts
+        FROM usn_dedup;
         """
         self.conn.execute(entity_sql)
 
@@ -5229,7 +5324,12 @@ class TimelineNormalizer:
                 if _bulk_mode:
                     cur.execute("BEGIN TRANSACTION;")
                     try:
-                        t_count, e_count = handler(cols)
+                        self.conn.reset_handler_counts()
+                        self.conn.set_in_handler(True)
+                        try:
+                            t_count, e_count = handler(cols)
+                        finally:
+                            self.conn.set_in_handler(False)
                         cur.execute("COMMIT;")
                     except Exception:
                         try:
@@ -5239,7 +5339,12 @@ class TimelineNormalizer:
                         raise
                     return (int(t_count or 0), int(e_count or 0))
 
-                t_count, e_count = handler(cols)
+                self.conn.reset_handler_counts()
+                self.conn.set_in_handler(True)
+                try:
+                    t_count, e_count = handler(cols)
+                finally:
+                    self.conn.set_in_handler(False)
                 cur.execute(
                     """
                     DELETE FROM master_timeline
@@ -5451,7 +5556,7 @@ class TimelineNormalizer:
 
     def _ensure_open_conn(self) -> None:
         real_conn = DuckDBManager.get_connection(self.case_id, read_only=False)
-        self.conn = real_conn if self.populate_entities else TimelineConnectionProxy(real_conn)
+        self.conn = TimelineConnectionProxy(real_conn, populate_entities=self.populate_entities)
 
     def normalize_all(self, sync_registry: bool = True) -> Dict[str, Any]:
         """
@@ -5483,11 +5588,11 @@ class TimelineNormalizer:
 
             candidate_tables = []
             for tbl in base_tables:
-                if tbl in excluded or tbl.startswith("view_") or tbl.startswith("sqlite_"):
+                if tbl in excluded or tbl.startswith("view_") or tbl.startswith("sqlite_") or tbl.startswith("mat__"):
                     continue
                 try:
-                    cnt = cursor.execute(f'SELECT COUNT(*) FROM "{tbl}";').fetchone()[0]
-                    if cnt > 0:
+                    has_row = cursor.execute(f'SELECT 1 FROM "{tbl}" LIMIT 1;').fetchone() is not None
+                    if has_row:
                         candidate_tables.append(tbl)
                 except Exception:
                     continue
@@ -5604,19 +5709,41 @@ class TimelineNormalizer:
                             WHERE source_table IN ('artifact_yara_hits', 'artifact_stinger_hits', 'artifact_ocr_results', 'media_ocr_results', 'file_enrichment')
                                OR (timestamp_utc IS NOT NULL AND (timestamp_utc <= TIMESTAMP '1970-01-02 00:00:00' OR timestamp_utc >= TIMESTAMP '2100-01-01 00:00:00'));
 
-                            UPDATE master_timeline SET category = 'EMAIL & CALENDAR' WHERE UPPER(TRIM(COALESCE(category, ''))) IN ('EMAIL', 'EMAILS', 'MAIL', 'EMAIL & CALENDAR');
-                            UPDATE master_timeline SET category = 'WEB RELATED' WHERE category IN ('Web Browsers', 'Web Related');
-                            UPDATE master_timeline SET category = 'CLOUD' WHERE category IN ('Cloud Storage', 'Cloud');
-                            UPDATE master_timeline SET category = 'MEDIA' WHERE category IN ('Media & OCR', 'Media & Pictures', 'Media');
-                            UPDATE master_timeline SET category = 'DOCUMENTS' WHERE category IN ('Documents & Metadata', 'Documents');
-                            UPDATE master_timeline SET category = 'OPERATING SYSTEM' WHERE category IN ('Database & SQLite', 'USB & External Devices', 'Operating System');
+                            UPDATE master_timeline
+                            SET category = CASE
+                                WHEN UPPER(TRIM(COALESCE(category, ''))) IN ('EMAIL', 'EMAILS', 'MAIL', 'EMAIL & CALENDAR') THEN 'EMAIL & CALENDAR'
+                                WHEN category IN ('Web Browsers', 'Web Related') THEN 'WEB RELATED'
+                                WHEN category IN ('Cloud Storage', 'Cloud') THEN 'CLOUD'
+                                WHEN category IN ('Media & OCR', 'Media & Pictures', 'Media') THEN 'MEDIA'
+                                WHEN category IN ('Documents & Metadata', 'Documents') THEN 'DOCUMENTS'
+                                WHEN category IN ('Database & SQLite', 'USB & External Devices', 'Operating System') THEN 'OPERATING SYSTEM'
+                                ELSE category
+                            END
+                            WHERE category IN (
+                                'Email', 'Emails', 'Mail', 'EMAIL', 'EMAILS', 'MAIL',
+                                'Web Browsers', 'Web Related', 'Cloud Storage', 'Cloud',
+                                'Media & OCR', 'Media & Pictures', 'Media',
+                                'Documents & Metadata', 'Documents',
+                                'Database & SQLite', 'USB & External Devices', 'Operating System'
+                            );
 
-                            UPDATE entity_connections SET category = 'EMAIL & CALENDAR' WHERE UPPER(TRIM(COALESCE(category, ''))) IN ('EMAIL', 'EMAILS', 'MAIL', 'EMAIL & CALENDAR');
-                            UPDATE entity_connections SET category = 'WEB RELATED' WHERE category IN ('Web Browsers', 'Web Related');
-                            UPDATE entity_connections SET category = 'CLOUD' WHERE category IN ('Cloud Storage', 'Cloud');
-                            UPDATE entity_connections SET category = 'MEDIA' WHERE category IN ('Media & OCR', 'Media & Pictures', 'Media');
-                            UPDATE entity_connections SET category = 'DOCUMENTS' WHERE category IN ('Documents & Metadata', 'Documents');
-                            UPDATE entity_connections SET category = 'OPERATING SYSTEM' WHERE category IN ('Database & SQLite', 'USB & External Devices', 'Operating System');
+                            UPDATE entity_connections
+                            SET category = CASE
+                                WHEN UPPER(TRIM(COALESCE(category, ''))) IN ('EMAIL', 'EMAILS', 'MAIL', 'EMAIL & CALENDAR') THEN 'EMAIL & CALENDAR'
+                                WHEN category IN ('Web Browsers', 'Web Related') THEN 'WEB RELATED'
+                                WHEN category IN ('Cloud Storage', 'Cloud') THEN 'CLOUD'
+                                WHEN category IN ('Media & OCR', 'Media & Pictures', 'Media') THEN 'MEDIA'
+                                WHEN category IN ('Documents & Metadata', 'Documents') THEN 'DOCUMENTS'
+                                WHEN category IN ('Database & SQLite', 'USB & External Devices', 'Operating System') THEN 'OPERATING SYSTEM'
+                                ELSE category
+                            END
+                            WHERE category IN (
+                                'Email', 'Emails', 'Mail', 'EMAIL', 'EMAILS', 'MAIL',
+                                'Web Browsers', 'Web Related', 'Cloud Storage', 'Cloud',
+                                'Media & OCR', 'Media & Pictures', 'Media',
+                                'Documents & Metadata', 'Documents',
+                                'Database & SQLite', 'USB & External Devices', 'Operating System'
+                            );
                         """)
 
                         # Non-live case staging-window guard: remove wall-clock Windows NTFS copy/mkdir timestamps
@@ -5675,12 +5802,11 @@ class TimelineNormalizer:
                         print(f"[Normalizer] Warning synchronizing artifact registry: {sync_err}")
             finally:
                 self._skip_per_table_clear = False
+                # Only rebuild high-cardinality lookup indexes; low-cardinality category/source_table
+                # ART indexes waste massive memory & build time without helping DuckDB zonemap scans.
                 for idx_sql in (
                     "CREATE INDEX IF NOT EXISTS idx_mt_timestamp ON master_timeline(timestamp_utc);",
-                    "CREATE INDEX IF NOT EXISTS idx_mt_category ON master_timeline(category);",
-                    "CREATE INDEX IF NOT EXISTS idx_mt_source_table ON master_timeline(source_table);",
                     "CREATE INDEX IF NOT EXISTS idx_ec_entity_val ON entity_connections(entity_value);",
-                    "CREATE INDEX IF NOT EXISTS idx_ec_source_table ON entity_connections(source_table);",
                 ):
                     try:
                         cursor.execute(idx_sql)

@@ -7,13 +7,18 @@ from backend.db.schema import (
     CORE_TABLES,
     CORE_SCHEMA_SQL,
     MASTER_ARTIFACT_CATALOG,
+    WFT_SCHEMA_VERSION,
     init_schema,
     verify_core_tables,
     sync_artifact_registry_counts,
     sync_granular_artifacts,
     register_evtx_granular_views,
     register_dynamic_evtx_views,
+    materialize_heavy_views,
+    drop_materialized_views,
+    clean_legacy_synthetic_mft,
 )
+from backend.db import query_cache
 from backend.db.engine import (
     DuckDBManager,
     clamp_threads,

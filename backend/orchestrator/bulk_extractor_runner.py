@@ -20,6 +20,64 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 import backend.config as config
 from backend.config import BASE_DIR, get_case_dir, register_case_dir
 from backend.db.engine import DuckDBManager
+try:
+    from backend.utils import hash_cache as _hash_cache
+except ImportError:
+    _hash_cache = None
+
+_DEFAULT_BE_DISABLE_SCANNERS = (
+    "aes,ntfsmft,ntfsusn,ntfsindx,ntfslogfile,winpe,evtx,utmp,elf,rtti,hiberfile,xor,wordlist"
+)
+_BE_HELP_DISABLE_RE = re.compile(r"(?m)^\s*-x\s+([a-zA-Z0-9_]+)\b")
+_BE_HELP_ENABLE_RE = re.compile(r"(?m)^\s*-e\s+([a-zA-Z0-9_]+)\b")
+_BE_SCANNER_CACHE_LOCK = threading.Lock()
+_BE_SCANNER_CACHE: Dict[str, Tuple[Set[str], Set[str]]] = {}
+
+
+def parse_be_help_scanners(help_text: str) -> Tuple[Set[str], Set[str]]:
+    """
+    Parse `bulk_extractor -h` output into (enabled_by_default, disabled_by_default) scanner sets.
+    In bulk_extractor help text: `-x <name>` disables an enabled scanner; `-e <name>` enables a disabled scanner.
+    """
+    enabled: Set[str] = set()
+    disabled: Set[str] = set()
+    if not help_text:
+        return enabled, disabled
+    for m in _BE_HELP_DISABLE_RE.finditer(help_text):
+        name = m.group(1).strip().lower()
+        if name and name != "all":
+            enabled.add(name)
+    for m in _BE_HELP_ENABLE_RE.finditer(help_text):
+        name = m.group(1).strip().lower()
+        if name and name != "all":
+            disabled.add(name)
+    return enabled, disabled
+
+
+def _discover_scanners(be_exe: Path) -> Tuple[Set[str], Set[str]]:
+    """Invoke `<be_exe> -h` once per binary path and cache discovered enabled/disabled scanners."""
+    cache_key = os.path.normcase(os.path.abspath(str(be_exe)))
+    with _BE_SCANNER_CACHE_LOCK:
+        cached = _BE_SCANNER_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    try:
+        proc = subprocess.run(
+            [str(be_exe), "-h"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=15,
+            check=False,
+            creationflags=_NO_WINDOW,
+        )
+        combined = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+        result = parse_be_help_scanners(combined)
+    except Exception:
+        result = (set(), set())
+    with _BE_SCANNER_CACHE_LOCK:
+        _BE_SCANNER_CACHE[cache_key] = result
+    return result
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
@@ -222,6 +280,8 @@ def _map_feature_offset(
 
 
 def _sha256_file(path: Path) -> Optional[str]:
+    if _hash_cache is not None:
+        return _hash_cache.sha256_file(path)
     digest = hashlib.sha256()
     try:
         with open(path, "rb") as handle:
@@ -1127,6 +1187,8 @@ class BulkExtractorRunner:
             try:
                 with self._open_be_text_with_retry(fpath) as f:
                     for raw_line in f:
+                        if emitted_row_count >= max_features_per_scanner:
+                            break
                         line = raw_line.lstrip("\ufeff").rstrip("\r\n")
                         if not line or line.lstrip().startswith("#"):
                             continue
@@ -1137,6 +1199,10 @@ class BulkExtractorRunner:
                         feat_val = parts[1].strip()
                         ctx_val = parts[2] if len(parts) >= 3 else ""
                         if not offset_str or not feat_val:
+                            continue
+
+                        feat_key_low = feat_val.lower()
+                        if feature_occurrence_counts[feat_key_low] >= max_occurrences_per_feature:
                             continue
 
                         norm_keys = _normalize_verdict_keys(family, feat_val)
@@ -1151,7 +1217,6 @@ class BulkExtractorRunner:
                                 dom_keys = _normalize_verdict_keys("domain", dom_part)
                                 local_acc_fam["domain"].update(dom_keys)
                                 local_acc_glob.update(dom_keys)
-                            feat_key_low = feat_val.lower()
                             occ_cnt = feature_occurrence_counts[feat_key_low]
                             if (
                                 occ_cnt < max_occurrences_per_feature
@@ -1710,6 +1775,7 @@ class BulkExtractorRunner:
         max_workers: int = 32,
         enable_carving: bool = False,
         progress_hook: Optional[Callable[[int, str], None]] = None,
+        concurrent_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Execute bulk_extractor64.exe against source_path and ingest validated features & histograms.
@@ -1785,12 +1851,32 @@ class BulkExtractorRunner:
         raw_workers = 32 if max_workers is None else int(max_workers)
         clamped_workers = max(1, min(32, raw_workers))
         cpu_cores = os.cpu_count() or clamped_workers
-        eff_workers = max(2, min(clamped_workers, cpu_cores))
+        if concurrent_mode:
+            eff_workers = max(2, min(clamped_workers, max(2, cpu_cores // 2)))
+        else:
+            eff_workers = max(2, min(clamped_workers, cpu_cores))
         if eff_workers != clamped_workers:
             self.log_fn(
                 f"Auto-tuned bulk_extractor threads: -j {clamped_workers} -> -j {eff_workers} "
-                f"({cpu_cores} logical cores detected; extra threads slow the scan via contention)"
+                f"({cpu_cores} logical cores detected; concurrent_mode={concurrent_mode})"
             )
+
+        # Scanner pruning: disable slow/redundant scanners already covered by WFT's dedicated parsers
+        be_profile = (os.environ.get("WFT_BE_PROFILE") or "fast").strip().lower()
+        pruned_scanners: List[str] = []
+        if be_profile != "full":
+            raw_disable = os.environ.get("WFT_BE_DISABLE_SCANNERS")
+            if raw_disable is None:
+                raw_disable = _DEFAULT_BE_DISABLE_SCANNERS
+            desired_disable = {s.strip().lower() for s in raw_disable.split(",") if s.strip()}
+            if desired_disable:
+                enabled_scanners, _ = _discover_scanners(be_exe)
+                pruned_scanners = sorted(s for s in desired_disable if s in enabled_scanners)
+                if pruned_scanners:
+                    self.log_fn(
+                        f"Pruning {len(pruned_scanners)} redundant bulk_extractor scanners (profile={be_profile}): "
+                        + ", ".join(pruned_scanners)
+                    )
 
         if self.out_dir.exists():
             shutil.rmtree(self.out_dir, ignore_errors=True)
@@ -1819,6 +1905,8 @@ class BulkExtractorRunner:
             # NOTE: -0/-q intentionally omitted so bulk_extractor emits progress lines to the
             # redirected stdout log (parsed for live %/ETA); stdout never reaches the console.
             c_list: List[str] = [str(be_exe), "-Z", "-j", str(worker_cnt)]
+            for sc_name in pruned_scanners:
+                c_list.extend(["-x", sc_name])
             if enable_carving:
                 c_list.extend(CARVING_FLAGS)
             else:
