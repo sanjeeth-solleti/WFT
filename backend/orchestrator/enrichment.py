@@ -1452,6 +1452,11 @@ class FileEnrichmentEngine:
         case_rules_dir = (get_case_dir(self.case_id) / "rules").resolve()
         global_rules_dir = RULES_DIR.resolve()
         raw_entries: List[Tuple[int, Path, str]] = []
+        try:
+            max_enrich_mb = float(os.environ.get("WFT_ENRICH_MAX_FILE_MB", "2048") or "2048")
+        except ValueError:
+            max_enrich_mb = 2048.0
+        max_enrich_bytes = int(max(1.0, max_enrich_mb) * 1024 * 1024)
 
         for r_dir in roots:
             if r_dir.is_file():
@@ -1483,7 +1488,7 @@ class FileEnrichmentEngine:
                         st_size = p.stat().st_size
                     except OSError:
                         continue
-                    if st_size > 150 * 1024 * 1024:
+                    if st_size > max_enrich_bytes:
                         continue
 
                     logical = self.resolve_logical_path(p, vfs_lookup, mft_lookup, file_size=st_size)
@@ -1520,98 +1525,165 @@ class FileEnrichmentEngine:
         except ValueError:
             pass
 
-        # Always scan PEs (MZ header) and LNK files regardless of extension so
-        # malware renamed to .dat/.tmp/.log/.db or dropped extensionless is still scanned
+        # Content-first candidate selection:
+        # 1. MZ (PE) or LNK magic -> always scan
         if len(data) >= 2 and data[:2] == b"MZ":
             return True
         if len(data) >= 8 and data[:8] == b"\x4c\x00\x00\x00\x01\x14\x02\x00":
             return True
 
+        # 2. Media magics or ISO BMFF ftyp -> skip
+        if (
+            data.startswith(
+                (
+                    b"\x89PNG\r\n\x1a\n",
+                    b"\xff\xd8\xff",
+                    b"GIF87a",
+                    b"GIF89a",
+                    b"OggS",
+                    b"fLaC",
+                    b"ID3",
+                    b"\x1a\x45\xdf\xa3",
+                    b"II*\x00",
+                    b"MM\x00*",
+                )
+            )
+            or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] in (b"WEBP", b"WAVE", b"AVI "))
+            or (len(data) >= 8 and data[4:8] == b"ftyp")
+        ):
+            return False
+
+        # 3. Known binary forensic container magics -> skip
+        if any(data.startswith(magic) for magic in self._BINARY_CONTAINER_MAGICS):
+            return False
+
+        # 4. Non-YARA binary extensions -> skip
         ext = file_path.suffix.lower()
         if ext in self._NON_YARA_BINARY_EXTENSIONS:
             return False
 
-        # Reject known binary forensic containers by magic bytes
-        if any(data.startswith(magic) for magic in self._BINARY_CONTAINER_MAGICS):
-            return False
+        # 5. PDF, GZIP, PK (ZIP/OOXML/JAR), or OLE2 -> scan
+        if data.startswith((b"%PDF-", b"\x1f\x8b", b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
+            return True
 
+        # 6. Known YARA_EXTENSIONS -> scan
         if ext in self.YARA_EXTENSIONS:
             return True
 
-        # Only scan extensionless files if small and mostly printable text (e.g. scripts/configs)
+        # 7. Generic/ambiguous extensions (or extensionless) up to 5 MB -> scan
         actual_size = file_size if file_size is not None else len(data)
-        if ext == "" and actual_size <= 512 * 1024:
-            sample = data[:4096]
-            if b"\x00" not in sample:
-                return True
+        if ext in (".dat", ".tmp", ".log", ".bak", ".bin", "") and actual_size <= 5 * 1024 * 1024:
+            return True
 
+        # 8. Text-like (no NUL in header sample) up to 5 MB -> scan
+        if actual_size <= 5 * 1024 * 1024 and b"\x00" not in data[:4096]:
+            return True
+
+        # 9. Otherwise skip
         return False
 
     def compile_yara_rules(self) -> Any:
         if yara_x is None:
             raise ImportError("yara-x is not installed. Please install via requirements.txt")
 
-        compiler = yara_x.Compiler()
-        sources_added = 0
-        compiled_paths: Set[Path] = set()
+        candidate_files: List[Tuple[Path, str]] = []
+        seen_paths: Set[Path] = set()
+
+        def _add_candidate(p: Path, ns: str) -> None:
+            rf_res = p.resolve()
+            if rf_res in seen_paths or not rf_res.is_file():
+                return
+            seen_paths.add(rf_res)
+            candidate_files.append((rf_res, ns))
 
         if RULES_DIR.is_dir():
             for rule_file in sorted(RULES_DIR.glob("**/*.yar*")):
                 if rule_file.is_file() and rule_file.suffix.lower() in (".yar", ".yara"):
-                    try:
-                        rf_res = rule_file.resolve()
-                        rule_text = rf_res.read_text(encoding="utf-8", errors="replace")
-                        compiler.new_namespace(rf_res.stem)
-                        compiler.add_source(rule_text, origin=str(rf_res))
-                        compiled_paths.add(rf_res)
-                        sources_added += 1
-                    except Exception as ex:
-                        self._log(f"Warning loading rule file {rule_file}: {ex}", level="WARNING")
+                    _add_candidate(rule_file, rule_file.stem)
 
         case_rules_dir = (get_case_dir(self.case_id) / "rules").resolve()
         if case_rules_dir.is_dir():
             for rule_file in sorted(case_rules_dir.glob("**/*.yar*")):
                 if rule_file.is_file() and rule_file.suffix.lower() in (".yar", ".yara"):
-                    rf_res = rule_file.resolve()
-                    if rf_res in compiled_paths:
-                        continue
-                    try:
-                        rule_text = rf_res.read_text(encoding="utf-8", errors="replace")
-                        compiler.new_namespace(f"case_{rf_res.stem}")
-                        compiler.add_source(rule_text, origin=str(rf_res))
-                        compiled_paths.add(rf_res)
-                        sources_added += 1
-                    except Exception as ex:
-                        self._log(f"Warning loading case rule file {rule_file}: {ex}", level="WARNING")
+                    _add_candidate(rule_file, f"case_{rule_file.stem}")
 
-        # Always compile explicit custom rules_path if provided and not already compiled
         if self._explicit_rules_path is not None and self._explicit_rules_path.exists():
             if self._explicit_rules_path.is_dir():
                 for rule_file in sorted(self._explicit_rules_path.glob("**/*.yar*")):
                     if rule_file.is_file() and rule_file.suffix.lower() in (".yar", ".yara"):
-                        rf_res = rule_file.resolve()
-                        if rf_res not in compiled_paths:
-                            rule_text = rf_res.read_text(encoding="utf-8", errors="replace")
-                            compiler.new_namespace(f"custom_{rf_res.stem}")
-                            compiler.add_source(rule_text, origin=str(rf_res))
-                            compiled_paths.add(rf_res)
-                            sources_added += 1
-            elif self._explicit_rules_path.is_file() and self._explicit_rules_path not in compiled_paths:
-                rule_text = self._explicit_rules_path.read_text(encoding="utf-8", errors="replace")
-                compiler.new_namespace(f"custom_{self._explicit_rules_path.stem}")
-                compiler.add_source(rule_text, origin=str(self._explicit_rules_path))
-                compiled_paths.add(self._explicit_rules_path)
-                sources_added += 1
-        elif sources_added == 0 and self.rules_path.exists():
-            rule_text = self.rules_path.read_text(encoding="utf-8", errors="replace")
-            compiler.new_namespace(self.rules_path.stem)
-            compiler.add_source(rule_text, origin=str(self.rules_path))
-            sources_added += 1
+                        _add_candidate(rule_file, f"custom_{rule_file.stem}")
+            elif self._explicit_rules_path.is_file():
+                _add_candidate(self._explicit_rules_path, f"custom_{self._explicit_rules_path.stem}")
+        elif not candidate_files and self.rules_path.exists():
+            _add_candidate(self.rules_path, self.rules_path.stem)
 
-        if sources_added == 0:
+        if not candidate_files:
             raise FileNotFoundError(f"No YARA rules found in {RULES_DIR} or {self.rules_path}")
 
-        return compiler.build()
+        ns_by_path = {p: ns for p, ns in candidate_files}
+        ok_list, rule_errors = validate_rule_files([p for p, _ in candidate_files])
+        for err in rule_errors:
+            self._log(f"Warning validating YARA rule {err.get('file')}: {err.get('error')}", level="WARNING")
+
+        compiler = yara_x.Compiler()
+        sources_added = 0
+        compiled_rule_count = 0
+        for rf_res, rule_text, rcnt in ok_list:
+            try:
+                compiler.new_namespace(ns_by_path.get(rf_res, rf_res.stem))
+                compiler.add_source(rule_text, origin=str(rf_res))
+                sources_added += 1
+                compiled_rule_count += int(rcnt or 0)
+            except Exception as ex:
+                rule_errors.append({"file": rf_res.name, "error": str(ex)[:500]})
+                self._log(f"Warning compiling rule file {rf_res}: {ex}", level="WARNING")
+
+        if sources_added == 0:
+            raise RuntimeError(f"No valid YARA rules compiled ({len(rule_errors)} file errors)")
+
+        try:
+            built = compiler.build()
+        except Exception as build_ex:
+            # Per-file fallback compilation: keep only files that survive combined compiler build
+            self._log(f"Combined YARA build failed ({build_ex}); retrying per-file fallback", level="WARNING")
+            compiler = yara_x.Compiler()
+            sources_added = 0
+            compiled_rule_count = 0
+            for rf_res, rule_text, rcnt in ok_list:
+                try:
+                    test_c = yara_x.Compiler()
+                    test_c.new_namespace(ns_by_path.get(rf_res, rf_res.stem))
+                    test_c.add_source(rule_text, origin=str(rf_res))
+                    test_c.build()
+                    compiler.new_namespace(ns_by_path.get(rf_res, rf_res.stem))
+                    compiler.add_source(rule_text, origin=str(rf_res))
+                    sources_added += 1
+                    compiled_rule_count += int(rcnt or 0)
+                except Exception as ex2:
+                    rule_errors.append({"file": rf_res.name, "error": str(ex2)[:500]})
+            if sources_added == 0:
+                raise
+            built = compiler.build()
+
+        self.last_rule_errors = rule_errors
+        self.last_compiled_rule_count = compiled_rule_count
+        try:
+            status_path = get_case_dir(self.case_id) / ".yara_compile_status.json"
+            status_path.parent.mkdir(parents=True, exist_ok=True)
+            status_path.write_text(
+                json.dumps(
+                    {
+                        "compiled_rules": compiled_rule_count,
+                        "compiled_files": sources_added,
+                        "rule_errors": rule_errors,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+        return built
 
     def scan_yara(
         self,
@@ -1672,6 +1744,14 @@ class FileEnrichmentEngine:
                 thread_local.scanner = scanner
             return scanner
 
+        try:
+            yara_max_file_mb = float(os.environ.get("WFT_YARA_MAX_FILE_MB", "512") or "512")
+        except ValueError:
+            yara_max_file_mb = 512.0
+        yara_max_bytes = int(max(1.0, yara_max_file_mb) * 1024 * 1024)
+        _HEAD_SLICE = 64 * 1024 * 1024
+        _TAIL_SLICE = 16 * 1024 * 1024
+
         def _scan_single_file(item: Tuple[Path, str]) -> Optional[Dict[str, Any]]:
             file_path, logical_path = item
             try:
@@ -1692,12 +1772,24 @@ class FileEnrichmentEngine:
                     return None
                 is_candidate = self._is_yara_candidate(file_path, header_sample, logical_path, file_size=file_size)
                 if not is_candidate:
-                    # Avoid loading up to 150 MiB non-YARA files into RAM across 32 threads; stream-hash in O(1) memory
                     data = b""
                     if file_size <= 4096:
                         sha256 = hashlib.sha256(header_sample).hexdigest().lower()
                     else:
                         sha256 = self.compute_sha256(file_path)
+                elif file_size > yara_max_bytes:
+                    try:
+                        with open(file_path, "rb") as fh:
+                            head = fh.read(_HEAD_SLICE)
+                            if file_size > _HEAD_SLICE + _TAIL_SLICE:
+                                fh.seek(max(0, file_size - _TAIL_SLICE))
+                                tail = fh.read(_TAIL_SLICE)
+                                data = head + tail
+                            else:
+                                data = head
+                    except OSError:
+                        return None
+                    sha256 = self.compute_sha256(file_path)
                 else:
                     try:
                         data = header_sample if file_size <= 4096 else file_path.read_bytes()
@@ -1709,8 +1801,28 @@ class FileEnrichmentEngine:
             yara_hit_rows: List[List[Any]] = []
             matched_rule_names: List[str] = []
             file_offsets_list: List[Dict[str, Any]] = []
+            shannon_ent: Optional[float] = None
+            is_pe_flag: Optional[bool] = None
+            pe_imphash: Optional[str] = None
+            pe_compile_time: Optional[datetime] = None
+            pe_sections_info: Optional[str] = None
+            is_high_ent: Optional[bool] = None
+            yara_hit_count: Optional[int] = None
 
             if is_candidate and file_size > 0:
+                try:
+                    shannon_ent = round(float(_deobf._shannon_entropy(data[: 8 * 1024 * 1024])), 4)
+                    is_high_ent = bool(shannon_ent > 7.2)
+                except Exception:
+                    shannon_ent = None
+                    is_high_ent = None
+                is_pe_flag = bool(len(data) >= 64 and data[:2] == b"MZ")
+                if is_pe_flag and len(data) <= 64 * 1024 * 1024:
+                    try:
+                        pe_imphash, pe_compile_time, pe_sections_info = _pe_summary(data)
+                    except Exception:
+                        pe_imphash, pe_compile_time, pe_sections_info = None, None, None
+
                 with sha_cache_lock:
                     cached = sha_yara_cache.get(sha256)
 
@@ -1758,6 +1870,7 @@ class FileEnrichmentEngine:
                             *rule_tuple,
                         ]
                     )
+                yara_hit_count = len(yara_hit_rows)
 
             json_rules = json.dumps(sorted(set(matched_rule_names))) if matched_rule_names else None
             json_offsets = json.dumps(file_offsets_list) if file_offsets_list else None
@@ -1769,6 +1882,13 @@ class FileEnrichmentEngine:
                 "ext": ext,
                 "size_bytes": file_size,
                 "sha256": sha256,
+                "shannon_entropy": shannon_ent,
+                "is_pe": is_pe_flag,
+                "pe_imphash": pe_imphash,
+                "pe_compile_time": pe_compile_time,
+                "pe_sections_info": pe_sections_info,
+                "is_high_entropy": is_high_ent,
+                "yara_hit_count": yara_hit_count,
                 "json_rules": json_rules,
                 "json_offsets": json_offsets,
                 "yara_hits": yara_hit_rows,
@@ -1810,6 +1930,13 @@ class FileEnrichmentEngine:
                     res["ext"],
                     res["size_bytes"],
                     sha,
+                    res["shannon_entropy"],
+                    res["is_pe"],
+                    res["pe_imphash"],
+                    res["pe_compile_time"],
+                    res["pe_sections_info"],
+                    res["is_high_entropy"],
+                    res["yara_hit_count"],
                     res["json_rules"],
                     res["json_offsets"],
                 ]
@@ -1845,16 +1972,25 @@ class FileEnrichmentEngine:
 
                 if enrichment_rows:
                     full_enrich_params = [
-                        [r[0], r[1], r[2], r[3], r[4], r[5], r[6], existing_ocr.get(r[0])]
+                        [
+                            r[0], r[1], r[2], r[3], r[4],
+                            r[5], r[6], r[7], r[8], r[9], r[10], r[11],
+                            r[12], r[13], existing_ocr.get(r[0]),
+                        ]
                         for r in enrichment_rows
                     ]
                     cur.executemany(
                         """
                         INSERT INTO file_enrichment (
                             _row_id, file_path, file_name, extension, size_bytes, sha256,
+                            shannon_entropy, is_pe, pe_imphash, pe_compile_time, pe_sections_info,
+                            is_high_entropy, yara_hit_count,
                             yara_rules_matched, yara_match_offsets, ocr_extracted_text, archive_parent, scanned_at
                         ) VALUES (
-                            nextval('seq_enrichment_id'), ?, ?, ?, ?, ?, ?, ?, ?, NULL, CURRENT_TIMESTAMP
+                            nextval('seq_enrichment_id'), ?, ?, ?, ?, ?,
+                            ?, ?, ?, ?, ?,
+                            ?, ?,
+                            ?, ?, ?, NULL, CURRENT_TIMESTAMP
                         );
                         """,
                         full_enrich_params,
@@ -1927,6 +2063,254 @@ class FileEnrichmentEngine:
         return False
 
     @classmethod
+    def _compute_pe_score(cls, f: Dict[str, Any]) -> Tuple[int, List[str]]:
+        """
+        Compute weighted PE heuristic risk score from extracted PE features.
+        Returns (score, reasons).
+        """
+        score = 0
+        reasons: List[str] = []
+
+        if float(f.get("file_entropy", 0.0) or 0.0) > 7.2:
+            score += 2
+            reasons.append(f"High file entropy ({float(f['file_entropy']):.2f} > 7.2)")
+        if float(f.get("max_exec_entropy", 0.0) or 0.0) > 7.0:
+            score += 3
+            reasons.append(f"High executable section entropy ({float(f['max_exec_entropy']):.2f} > 7.0)")
+        if f.get("has_packer_sec") or f.get("has_upx"):
+            score += 3
+            sec_lbl = f.get("packer_sec_name") or "UPX/packer"
+            reasons.append(f"Packer section/marker ({sec_lbl})")
+        if (
+            int(f.get("import_count", 999)) < 10
+            and not f.get("is_dotnet")
+            and int(f.get("entry_point", 0) or 0) != 0
+        ):
+            score += 3
+            reasons.append(f"Low import count ({int(f.get('import_count', 0))} < 10, non-.NET)")
+        if f.get("has_injection_apis"):
+            score += 3
+            reasons.append("Process injection/hollowing API imports")
+        if f.get("has_rwx"):
+            score += 2
+            reasons.append("Executable+Writable (RWX) section")
+        if (
+            int(f.get("overlay_size", 0) or 0) >= 65536
+            and float(f.get("overlay_entropy", 0.0) or 0.0) > 7.2
+        ):
+            score += 2
+            reasons.append(
+                f"Large high-entropy overlay ({int(f['overlay_size']) // 1024}KB, ent={float(f['overlay_entropy']):.2f})"
+            )
+        if f.get("ep_outside_first_sec"):
+            score += 2
+            reasons.append("Entry point outside first executable section")
+        if f.get("bad_timestamp"):
+            score += 1
+            reasons.append("Suspicious PE compile timestamp (0 or future)")
+        if f.get("fake_ms_version") and not f.get("is_signed") and not f.get("under_windows"):
+            score += 4
+            reasons.append("Unsigned PE outside \\Windows\\ claims Microsoft VERSIONINFO")
+        if f.get("has_tls_callbacks"):
+            score += 1
+            reasons.append("TLS callbacks present")
+        if f.get("has_dotnet_obfuscator"):
+            score += 3
+            reasons.append(".NET obfuscator signature")
+        if float(f.get("rsrc_entropy", 0.0) or 0.0) > 7.5:
+            score += 2
+            reasons.append(f"High .rsrc entropy ({float(f['rsrc_entropy']):.2f} > 7.5)")
+
+        is_packed = bool(f.get("has_packer_sec") or f.get("has_upx"))
+        if f.get("is_signed"):
+            score -= 3
+            reasons.append("Authenticode signature present (-3)")
+            if f.get("valid_security_blob") and not is_packed:
+                score -= 3
+                reasons.append("Valid security blob & unpacked (-3)")
+
+        return score, reasons
+
+    @classmethod
+    def _extract_pe_features(cls, data: bytes, logical_path: str = "") -> Optional[Dict[str, Any]]:
+        """Extract PE structural features for `_compute_pe_score`."""
+        if pefile is None or len(data) < 64 or data[:2] != b"MZ":
+            return None
+        pe = None
+        try:
+            pe = pefile.PE(data=data, fast_load=True)
+            low_logical = logical_path.replace("/", "\\").lower()
+            under_windows = "\\windows\\" in low_logical
+
+            is_signed = False
+            valid_security_blob = False
+            try:
+                sec_idx = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
+                if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) > sec_idx:
+                    sec_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[sec_idx]
+                    if sec_dir.VirtualAddress > 0 and sec_dir.Size > 0:
+                        is_signed = True
+                        if sec_dir.VirtualAddress + sec_dir.Size <= len(data) and sec_dir.Size >= 8:
+                            valid_security_blob = True
+            except Exception:
+                pass
+
+            is_dotnet = False
+            try:
+                com_idx = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR"]
+                if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) > com_idx:
+                    com_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[com_idx]
+                    if com_dir.VirtualAddress > 0 and com_dir.Size > 0:
+                        is_dotnet = True
+            except Exception:
+                pass
+
+            entry_point = int(getattr(pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0) or 0)
+            ts = int(getattr(pe.FILE_HEADER, "TimeDateStamp", 0) or 0)
+            now_ts = int(time.time()) + 86400 * 30
+            bad_timestamp = (ts == 0) or (ts > now_ts)
+
+            packer_markers = {
+                ".upx0", ".upx1", ".upx2", "upx0", "upx1", ".aspack", ".adata",
+                ".mpress1", ".mpress2", ".themida", ".vmp0", ".vmp1", ".enigma",
+                ".petite", ".nsp0", ".nsp1", "mew", ".packed",
+            }
+            has_packer_sec = False
+            packer_sec_name = ""
+            has_upx = b"UPX!" in data[:4096]
+            has_rwx = False
+            max_exec_entropy = 0.0
+            rsrc_entropy = 0.0
+            ep_outside_first_sec = False
+
+            sections = list(getattr(pe, "sections", []) or [])
+            if sections and entry_point > 0:
+                first_s = sections[0]
+                fs_start = int(getattr(first_s, "VirtualAddress", 0) or 0)
+                fs_end = fs_start + max(
+                    int(getattr(first_s, "Misc_VirtualSize", 0) or 0),
+                    int(getattr(first_s, "SizeOfRawData", 0) or 0),
+                )
+                if not (fs_start <= entry_point < fs_end):
+                    ep_outside_first_sec = True
+
+            for section in sections:
+                try:
+                    sec_name = section.Name.decode("utf-8", errors="ignore").strip("\x00").strip()
+                    sec_low = sec_name.lower()
+                    if sec_low in packer_markers or any(p in sec_low for p in (".upx", "themida", ".vmp")):
+                        has_packer_sec = True
+                        packer_sec_name = sec_name
+                    chars = int(getattr(section, "Characteristics", 0) or 0)
+                    is_exec = bool(chars & 0x20000000)
+                    is_write = bool(chars & 0x80000000)
+                    ent = float(section.get_entropy())
+                    if is_exec and ent > max_exec_entropy:
+                        max_exec_entropy = ent
+                    if is_exec and is_write:
+                        has_rwx = True
+                    if sec_low == ".rsrc" and ent > rsrc_entropy:
+                        rsrc_entropy = ent
+                except Exception:
+                    continue
+
+            overlay_size = 0
+            overlay_entropy = 0.0
+            try:
+                ov_off = pe.get_overlay_data_start_offset()
+                if ov_off is not None and ov_off < len(data):
+                    overlay_size = len(data) - ov_off
+                    if overlay_size >= 65536:
+                        overlay_entropy = float(_deobf._shannon_entropy(data[ov_off : ov_off + 2 * 1024 * 1024]))
+            except Exception:
+                pass
+
+            try:
+                pe.parse_data_directories(
+                    directories=[
+                        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_TLS"],
+                        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"],
+                    ]
+                )
+            except Exception:
+                pass
+
+            imported_apis: Set[str] = set()
+            if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
+                for entry in pe.DIRECTORY_ENTRY_IMPORT:
+                    for imp in getattr(entry, "imports", []) or []:
+                        if imp.name:
+                            imported_apis.add(imp.name.decode("utf-8", errors="ignore"))
+
+            inj_core = {"VirtualAllocEx", "WriteProcessMemory", "NtUnmapViewOfSection", "ZwUnmapViewOfSection"}
+            inj_exec = {
+                "CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx",
+                "QueueUserAPC", "NtQueueApcThread", "SetThreadContext", "Wow64SetThreadContext",
+            }
+            has_injection_apis = (
+                len(imported_apis & inj_core) >= 2 and bool(imported_apis & inj_exec)
+            )
+
+            has_tls_callbacks = False
+            try:
+                tls = getattr(pe, "DIRECTORY_ENTRY_TLS", None)
+                if tls is not None and getattr(tls, "struct", None) is not None:
+                    if int(getattr(tls.struct, "AddressOfCallBacks", 0) or 0) != 0:
+                        has_tls_callbacks = True
+            except Exception:
+                pass
+
+            fake_ms_version = False
+            if not is_signed and not under_windows:
+                try:
+                    fake_ms_version = cls._is_microsoft_os_pe(pe, data)
+                except Exception:
+                    fake_ms_version = False
+
+            has_dotnet_obfuscator = False
+            if is_dotnet:
+                sample = data[: 2 * 1024 * 1024]
+                for marker in (b"ConfuserEx", b"Confuser.Core", b"SmartAssembly", b"DotfuscatorAttribute", b"BabelAttribute", b"Eazfuscator.NET"):
+                    if marker in sample:
+                        has_dotnet_obfuscator = True
+                        break
+
+            file_entropy = float(_deobf._shannon_entropy(data[: 4 * 1024 * 1024]))
+
+            return {
+                "file_entropy": file_entropy,
+                "max_exec_entropy": max_exec_entropy,
+                "has_packer_sec": has_packer_sec,
+                "packer_sec_name": packer_sec_name,
+                "has_upx": has_upx,
+                "import_count": len(imported_apis),
+                "is_dotnet": is_dotnet,
+                "entry_point": entry_point,
+                "has_injection_apis": has_injection_apis,
+                "has_rwx": has_rwx,
+                "overlay_size": overlay_size,
+                "overlay_entropy": overlay_entropy,
+                "ep_outside_first_sec": ep_outside_first_sec,
+                "bad_timestamp": bad_timestamp,
+                "fake_ms_version": fake_ms_version,
+                "is_signed": is_signed,
+                "valid_security_blob": valid_security_blob,
+                "under_windows": under_windows,
+                "has_tls_callbacks": has_tls_callbacks,
+                "has_dotnet_obfuscator": has_dotnet_obfuscator,
+                "rsrc_entropy": rsrc_entropy,
+            }
+        except Exception:
+            return None
+        finally:
+            if pe is not None:
+                try:
+                    pe.close()
+                except Exception:
+                    pass
+
+    @classmethod
     def _analyze_pe_bytes(
         cls,
         file_path: Path,
@@ -1935,149 +2319,48 @@ class FileEnrichmentEngine:
         sha256: str,
     ) -> List[List[Any]]:
         """
-        Zero-false-positive multi-indicator PE heuristics on unsigned non-OS PE binaries only:
-          - PE-1: Unsigned PE + >=4 hollowing/remote-injection APIs + packed/high-entropy RWX section
-          - PE-2: Unsigned PE + simultaneous RWX section (>=4096 B, entropy > 7.75) + suspicious network/injection APIs
+        Weighted multi-indicator PE heuristic scoring returning at most one
+        Suspicious.PE.HeuristicScore row for unsigned non-Windows PE binaries.
         """
         if pefile is None or len(data) < 64 or data[:2] != b"MZ":
             return []
 
-        pe = None
-        hits: List[List[Any]] = []
-        try:
-            pe = pefile.PE(data=data, fast_load=True)
-
-            # Guard 1: Skip Authenticode-signed binaries (e.g. stinger64.exe, Microsoft/vendor tools)
-            try:
-                sec_idx = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
-                if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) > sec_idx:
-                    sec_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[sec_idx]
-                    if sec_dir.VirtualAddress > 0 and sec_dir.Size > 0:
-                        return []
-            except Exception:
-                pass
-
-            packer_markers = {
-                ".upx0", ".upx1", ".upx2", "upx0", "upx1", ".aspack", ".adata",
-                ".mpress1", ".mpress2", ".themida", ".vmp0", ".vmp1", ".enigma",
-            }
-            has_packer_sec = False
-            matched_packer_sec = ""
-            has_rwx_765 = False
-            has_rwx_775_4k = False
-            max_rwx_entropy = 0.0
-
-            for section in getattr(pe, "sections", []):
-                try:
-                    sec_name = section.Name.decode("utf-8", errors="ignore").strip("\x00").strip()
-                    sec_low = sec_name.lower()
-                    if sec_low in packer_markers or any(p in sec_low for p in (".upx", "themida", ".vmp")):
-                        has_packer_sec = True
-                        matched_packer_sec = sec_name
-                    chars = int(getattr(section, "Characteristics", 0))
-                    is_exec = bool(chars & 0x20000000)
-                    is_write = bool(chars & 0x80000000)
-                    if is_exec and is_write:
-                        ent = float(section.get_entropy())
-                        if ent > max_rwx_entropy:
-                            max_rwx_entropy = ent
-                        if ent > 7.65:
-                            has_rwx_765 = True
-                        if int(getattr(section, "SizeOfRawData", 0)) >= 4096 and ent > 7.75:
-                            has_rwx_775_4k = True
-                except Exception:
-                    continue
-
-            # Both PE-1 and PE-2 require a packer section or high-entropy RWX section;
-            # skip expensive directory parsing on benign/standard unsigned PEs & installers.
-            if not (has_packer_sec or has_rwx_765):
-                return []
-
-            pe.parse_data_directories(
-                directories=[
-                    pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
-                    pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"],
-                ]
-            )
-
-            # Guard 2: Skip Microsoft Windows OS binaries via VS_VERSIONINFO
-            if cls._is_microsoft_os_pe(pe, data):
-                return []
-
-            imported_apis: Set[str] = set()
-            if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):
-                for entry in pe.DIRECTORY_ENTRY_IMPORT:
-                    for imp in entry.imports:
-                        if imp.name:
-                            imported_apis.add(imp.name.decode("utf-8", errors="ignore"))
-
-            # Rule PE-1: Trojan.Injector.HollowingMultiIndicator
-            exec_thread_apis = {
-                "CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx",
-                "QueueUserAPC", "NtQueueApcThread", "SetThreadContext", "Wow64SetThreadContext",
-            }
-            unmap_resume_apis = {"NtUnmapViewOfSection", "ZwUnmapViewOfSection", "ResumeThread"}
-            if (
-                "VirtualAllocEx" in imported_apis
-                and "WriteProcessMemory" in imported_apis
-                and bool(imported_apis & exec_thread_apis)
-                and bool(imported_apis & unmap_resume_apis)
-                and (has_packer_sec or has_rwx_765)
-            ):
-                hits.append(
-                    [
-                        logical_path,
-                        file_path.name,
-                        sha256,
-                        "Trojan.Injector.HollowingMultiIndicator",
-                        "PE Heuristic: Process Hollowing & Packed/RWX Anomaly",
-                        "Flagged",
-                        "Heuristics-Engine 3.0",
-                        "Threat Heuristics Engine",
-                        (
-                            f"Unsigned PE imports multi-stage hollowing chain "
-                            f"(VirtualAllocEx, WriteProcessMemory, thread/unmap APIs) "
-                            f"with {'packer section ' + matched_packer_sec if has_packer_sec else f'high-entropy RWX section ({max_rwx_entropy:.2f})'}"
-                        ),
-                    ]
-                )
-
-            # Rule PE-2: Packer.Suspicious.RWXHighEntropy
-            net_or_inj_apis = {
-                "URLDownloadToFileA", "URLDownloadToFileW",
-                "InternetOpenUrlA", "InternetOpenUrlW", "WinHttpOpen",
-            }
-            has_susp_imports = bool(imported_apis & net_or_inj_apis) or (
-                "VirtualAllocEx" in imported_apis and "CreateRemoteThread" in imported_apis
-            )
-            if has_rwx_775_4k and has_susp_imports and not hits:
-                hits.append(
-                    [
-                        logical_path,
-                        file_path.name,
-                        sha256,
-                        "Packer.Suspicious.RWXHighEntropy",
-                        "PE Heuristic: Unsigned RWX High-Entropy Stub",
-                        "Flagged",
-                        "Heuristics-Engine 3.0",
-                        "Threat Heuristics Engine",
-                        (
-                            f"Unsigned PE contains simultaneous Executable+Writable (RWX) section "
-                            f"(>=4KB, entropy {max_rwx_entropy:.2f} > 7.75) with "
-                            f"{'packer section ' + matched_packer_sec + ' and ' if has_packer_sec else ''}"
-                            f"suspicious network/injection imports"
-                        ),
-                    ]
-                )
-        except Exception:
+        low_logical = logical_path.replace("/", "\\").lower()
+        if "\\windows\\" in low_logical:
             return []
-        finally:
-            if pe is not None:
-                try:
-                    pe.close()
-                except Exception:
-                    pass
-        return hits
+
+        features = cls._extract_pe_features(data, logical_path=logical_path)
+        if not features:
+            return []
+
+        # Early return for signed binaries
+        if features.get("is_signed"):
+            return []
+
+        score, reasons = cls._compute_pe_score(features)
+        if score < 4:
+            return []
+
+        if score >= 10:
+            sev = "High"
+        elif score >= 7:
+            sev = "Medium"
+        else:
+            sev = "Low"
+
+        return [
+            [
+                logical_path,
+                file_path.name,
+                sha256,
+                "Suspicious.PE.HeuristicScore",
+                f"PE Heuristic Score: {score} ({sev})",
+                "Flagged",
+                "Heuristics-Engine 4.0",
+                "Threat Heuristics Engine",
+                f"Score={score} ({sev}): " + "; ".join(reasons[:10]),
+            ]
+        ]
 
     @classmethod
     def _analyze_script_bytes(
@@ -2203,6 +2486,7 @@ class FileEnrichmentEngine:
         target_dir: Optional[Union[str, Path]] = None,
         max_workers: Optional[int] = None,
         _precollected: Optional[Tuple[Dict[str, str], Dict[Tuple[str, int], str], List[Tuple[Path, str]]]] = None,
+        run_av: bool = True,
     ) -> int:
         start_time = time.time()
         workers = self._resolve_workers(max_workers)
@@ -2238,10 +2522,10 @@ class FileEnrichmentEngine:
         stinger_rows: List[List[Any]] = []
 
         # 1. Isolated Headless Trellix Stinger CLI Scan
-        stinger_bin = find_stinger_binary()
+        stinger_bin = find_stinger_binary() if run_av else None
         stinger_report_dir = (get_case_dir(self.case_id) / "stinger_reports").resolve()
 
-        if stinger_bin and stinger_bin.is_file():
+        if run_av and stinger_bin and stinger_bin.is_file():
             stinger_mirror_dir: Optional[Path] = None
             try:
                 stinger_report_dir.mkdir(parents=True, exist_ok=True)
@@ -2432,38 +2716,69 @@ class FileEnrichmentEngine:
                 st_size = file_path.stat().st_size
                 if st_size == 0 or st_size > 150 * 1024 * 1024:
                     return None
-                if ext not in self.PE_EXTENSIONS and ext not in self.SCRIPT_EXTENSIONS:
-                    with open(file_path, "rb") as fh:
-                        magic = fh.read(2)
-                    if magic != b"MZ":
-                        return None
-                data = file_path.read_bytes()
+                with open(file_path, "rb") as fh:
+                    head_bytes = fh.read(4096)
             except OSError:
                 return None
 
-            sha256 = hashlib.sha256(data).hexdigest().lower()
-            with heur_cache_lock:
-                cached_templates = heur_sha_cache.get(sha256)
+            # Always evaluate fast filename / magic heuristics on every file
+            name_hits = _name_heuristics(file_path.name, head_bytes)
 
-            if cached_templates is None:
-                raw_hits: List[List[Any]] = []
-                if len(data) >= 64 and data[:2] == b"MZ":
-                    raw_hits.extend(self._analyze_pe_bytes(file_path, logical_path, data, sha256))
-                elif ext in self.SCRIPT_EXTENSIONS:
-                    raw_hits.extend(self._analyze_script_bytes(file_path, logical_path, data, sha256))
-                cached_templates = [
-                    (str(h[3]), str(h[4]), str(h[5]), str(h[6]), str(h[7]), str(h[8]))
-                    for h in raw_hits
-                ]
+            is_mz = len(head_bytes) >= 2 and head_bytes[:2] == b"MZ"
+            is_script_ext = ext in self.SCRIPT_EXTENSIONS
+            is_text_like = (
+                ext in (".txt", "")
+                and st_size <= 1024 * 1024
+                and b"\x00" not in head_bytes
+            )
+            needs_content_heur = (
+                ext in self.PE_EXTENSIONS
+                or is_mz
+                or is_script_ext
+                or is_text_like
+            )
+
+            if not needs_content_heur and not name_hits:
+                return None
+
+            if needs_content_heur:
+                try:
+                    data = head_bytes if st_size <= 4096 else file_path.read_bytes()
+                except OSError:
+                    if not name_hits:
+                        return None
+                    data = b""
+                sha256 = hashlib.sha256(data).hexdigest().lower() if data else self.compute_sha256(file_path)
+            else:
+                data = b""
+                sha256 = hashlib.sha256(head_bytes).hexdigest().lower() if st_size <= 4096 else self.compute_sha256(file_path)
+
+            content_templates: List[Tuple[str, str, str, str, str, str]] = []
+            if needs_content_heur and data:
                 with heur_cache_lock:
-                    heur_sha_cache[sha256] = cached_templates
+                    cached_templates = heur_sha_cache.get(sha256)
 
-            if not cached_templates:
+                if cached_templates is None:
+                    raw_hits: List[List[Any]] = []
+                    if len(data) >= 64 and data[:2] == b"MZ":
+                        raw_hits.extend(self._analyze_pe_bytes(file_path, logical_path, data, sha256))
+                    elif is_script_ext or is_text_like:
+                        raw_hits.extend(self._analyze_script_bytes(file_path, logical_path, data, sha256))
+                    cached_templates = [
+                        (str(h[3]), str(h[4]), str(h[5]), str(h[6]), str(h[7]), str(h[8]))
+                        for h in raw_hits
+                    ]
+                    with heur_cache_lock:
+                        heur_sha_cache[sha256] = cached_templates
+                content_templates = cached_templates
+
+            all_templates = list(name_hits) + list(content_templates)
+            if not all_templates:
                 return None
 
             local_hits = [
                 [logical_path, file_path.name, sha256, *tmpl]
-                for tmpl in cached_templates
+                for tmpl in all_templates
             ]
             return (sha256, logical_path, file_path.name.lower(), local_hits)
 
@@ -3006,9 +3321,14 @@ class FileEnrichmentEngine:
                     """
                     INSERT INTO file_enrichment (
                         _row_id, file_path, file_name, extension, size_bytes, sha256,
+                        shannon_entropy, is_pe, pe_imphash, pe_compile_time, pe_sections_info,
+                        is_high_entropy, yara_hit_count,
                         yara_rules_matched, yara_match_offsets, ocr_extracted_text, archive_parent, scanned_at
                     ) VALUES (
-                        nextval('seq_enrichment_id'), ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, CURRENT_TIMESTAMP
+                        nextval('seq_enrichment_id'), ?, ?, ?, ?, ?,
+                        NULL, NULL, NULL, NULL, NULL,
+                        NULL, NULL,
+                        NULL, NULL, ?, NULL, CURRENT_TIMESTAMP
                     );
                     """,
                     params,
@@ -3064,7 +3384,7 @@ class FileEnrichmentEngine:
         tasks_to_run: List[Any] = [_run_yara_or_hash]
         if enable_stinger:
             def _run_stinger_task() -> Tuple[str, int]:
-                st_hits = self.scan_stinger(target_dir=target_dir, max_workers=stinger_workers, _precollected=precollected)
+                st_hits = self.scan_stinger(target_dir=target_dir, max_workers=stinger_workers, _precollected=precollected, run_av=True)
                 if callable(progress_hook):
                     try:
                         progress_hook(79, f"Trellix Stinger & PE Heuristics complete ({st_hits} detections).")
@@ -3073,6 +3393,17 @@ class FileEnrichmentEngine:
                 return ("artifact_stinger_hits", st_hits)
 
             tasks_to_run.append(_run_stinger_task)
+        elif enable_yara:
+            def _run_heuristics_only_task() -> Tuple[str, int]:
+                st_hits = self.scan_stinger(target_dir=target_dir, max_workers=stinger_workers, _precollected=precollected, run_av=False)
+                if callable(progress_hook):
+                    try:
+                        progress_hook(79, f"PE/Script/Filename Threat Heuristics complete ({st_hits} detections).")
+                    except Exception:
+                        pass
+                return ("artifact_stinger_hits", st_hits)
+
+            tasks_to_run.append(_run_heuristics_only_task)
         if enable_ocr:
             def _run_ocr_task() -> Tuple[str, int]:
                 ocr_cnt = self.scan_ocr(target_dir=target_dir, max_workers=ocr_workers, _precollected=precollected)
