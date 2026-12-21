@@ -58,7 +58,8 @@ def _detect_system_ram_bytes() -> int:
 def _configure_duckdb_resources(conn: duckdb.DuckDBPyConnection, db_path: Path) -> None:
     """Configure DuckDB temp_directory and memory_limit (~65% RAM) so large joins/sorts spill safely to disk."""
     try:
-        tmp_dir = db_path.parent / ".duckdb_tmp"
+        env_tmp = (os.environ.get("WFT_DUCKDB_TEMP_DIR") or "").strip()
+        tmp_dir = Path(env_tmp) if env_tmp else (db_path.parent / ".duckdb_tmp")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         esc_tmp = str(tmp_dir).replace("'", "''")
         conn.execute(f"SET temp_directory='{esc_tmp}';")
@@ -77,7 +78,19 @@ def _configure_duckdb_resources(conn: duckdb.DuckDBPyConnection, db_path: Path) 
     except Exception:
         pass
 
-DEFAULT_DUCKDB_THREADS = 32
+
+def _resolve_default_duckdb_threads() -> int:
+    env_thr = (os.environ.get("WFT_DUCKDB_THREADS") or "").strip()
+    if env_thr:
+        try:
+            return max(1, min(32, int(env_thr)))
+        except ValueError:
+            pass
+    cpu_cnt = os.cpu_count() or 8
+    return max(4, min(16, cpu_cnt // 2 if cpu_cnt >= 8 else cpu_cnt))
+
+
+DEFAULT_DUCKDB_THREADS = _resolve_default_duckdb_threads()
 
 _PARTITION_LABEL_RE = re.compile(
     r"^(?:"
@@ -1083,37 +1096,47 @@ def _scan_single_raw_file(
     if not raw_bytes:
         return hits
 
-    restored_src = restore_evidence_path(str(file_path), case_dir=case_dir, vfs_lookup=vfs_lookup)
-    file_sha256 = (
-        _hash_cache.get(file_path, size=st.st_size, mtime_ns=st.st_mtime_ns)
-        if _hash_cache is not None
-        else None
-    )
-    if not file_sha256:
-        file_sha256 = hashlib.sha256(raw_bytes).hexdigest().lower()
-        if _hash_cache is not None:
-            _hash_cache.put(file_path, file_sha256, size=st.st_size, mtime_ns=st.st_mtime_ns)
+    # Fast C-level byte pre-screen when all keywords are plain ASCII literals and the file is pure ASCII
+    # with no NUL bytes (so UTF-16LE cannot match and raw_bytes is strictly valid UTF-8).
+    if b"\x00" not in raw_bytes and raw_bytes.isascii():
+        all_ascii_lit = bool(compiled_keywords) and all(
+            (not kw["is_regex"]) and kw["keyword"].isascii() and ("\x00" not in kw["keyword"])
+            for kw in compiled_keywords
+        )
+        if all_ascii_lit:
+            raw_low: Optional[bytes] = None
+            any_kw_present = False
+            for kw_spec in compiled_keywords:
+                kw_b = kw_spec["keyword"].encode("ascii")
+                if kw_spec["is_case_sensitive"]:
+                    if kw_b in raw_bytes:
+                        any_kw_present = True
+                        break
+                else:
+                    if raw_low is None:
+                        raw_low = raw_bytes.lower()
+                    if kw_b.lower() in raw_low:
+                        any_kw_present = True
+                        break
+            if not any_kw_present:
+                return hits
 
-    # Prepare UTF-16LE text & BOM offset
+    # Prepare UTF-16LE metadata & lazy decoding
     u16_bom = 2 if raw_bytes.startswith(b"\xff\xfe") else 0
     u16_body = raw_bytes[u16_bom:]
-    try:
-        text_u16 = u16_body.decode("utf-16-le", errors="replace")
-    except Exception:
-        text_u16 = ""
+    has_nul_in_u16 = b"\x00" in u16_body
+    text_u16: Optional[str] = None
 
-    # Prepare UTF-8 text & BOM offset + strict UTF-8 validity check
+    # Prepare UTF-8 text & BOM offset (strict validity check deferred lazily until needed)
     u8_bom = 3 if raw_bytes.startswith(b"\xef\xbb\xbf") else 0
     u8_body = raw_bytes[u8_bom:]
-    try:
-        u8_body.decode("utf-8", errors="strict")
-        is_strict_utf8 = True
-    except UnicodeDecodeError:
-        is_strict_utf8 = False
+    is_strict_utf8: Optional[bool] = None
     try:
         text_u8 = u8_body.decode("utf-8", errors="replace")
     except Exception:
         text_u8 = ""
+
+    raw_hits: List[Dict[str, Any]] = []
 
     for kw_spec in compiled_keywords:
         kw_id = kw_spec["keyword_id"]
@@ -1127,17 +1150,26 @@ def _scan_single_raw_file(
         u16_byte_ranges: List[Tuple[int, int]] = []
 
         # Pass 1: UTF-16LE scan (run first so genuine UTF-16LE matches claim their byte offsets cleanly)
-        if text_u16:
-            has_utf16_signal = (
-                u16_bom > 0
-                or (b"\x00" in u16_body)
-                or (
-                    len(u16_body) >= 2
-                    and (len(u16_body) % 2 == 0)
-                    and (kw_has_non_ascii or not is_strict_utf8)
-                )
-            )
-            if has_utf16_signal:
+        has_utf16_signal = u16_bom > 0 or has_nul_in_u16
+        if not has_utf16_signal and len(u16_body) >= 2 and (len(u16_body) % 2 == 0):
+            if kw_has_non_ascii:
+                has_utf16_signal = True
+            else:
+                if is_strict_utf8 is None:
+                    try:
+                        u8_body.decode("utf-8", errors="strict")
+                        is_strict_utf8 = True
+                    except UnicodeDecodeError:
+                        is_strict_utf8 = False
+                has_utf16_signal = not is_strict_utf8
+
+        if has_utf16_signal:
+            if text_u16 is None:
+                try:
+                    text_u16 = u16_body.decode("utf-16-le", errors="replace")
+                except Exception:
+                    text_u16 = ""
+            if text_u16:
                 prev_u16_char_idx = 0
                 prev_u16_byte_off = u16_bom
                 for m in pattern.finditer(text_u16):
@@ -1160,7 +1192,7 @@ def _scan_single_raw_file(
                     seen_byte_offsets.add(byte_off)
                     u16_byte_ranges.append((byte_off, byte_end))
                     snippet = _build_centered_snippet(text_u16, m.start(), m.end(), "utf-16le")
-                    hits.append({
+                    raw_hits.append({
                         "keyword_id": kw_id,
                         "keyword": kw_str,
                         "is_regex": is_regex,
@@ -1172,9 +1204,6 @@ def _scan_single_raw_file(
                         "match_offset": int(byte_off),
                         "encoding": "utf-16le",
                         "matched_snippet": snippet,
-                        "source_file": restored_src,
-                        "_sha256": file_sha256,
-                        "_fname_low": file_path.name.lower(),
                     })
 
         # Pass 2: UTF-8 scan
@@ -1211,7 +1240,7 @@ def _scan_single_raw_file(
                     continue
                 seen_byte_offsets.add(byte_off)
                 snippet = _build_centered_snippet(text_u8, m.start(), m.end(), "utf-8")
-                hits.append({
+                raw_hits.append({
                     "keyword_id": kw_id,
                     "keyword": kw_str,
                     "is_regex": is_regex,
@@ -1223,12 +1252,28 @@ def _scan_single_raw_file(
                     "match_offset": int(byte_off),
                     "encoding": "utf-8",
                     "matched_snippet": snippet,
-                    "source_file": restored_src,
-                    "_sha256": file_sha256,
-                    "_fname_low": file_path.name.lower(),
                 })
 
-    return hits
+    if not raw_hits:
+        return hits
+
+    restored_src = restore_evidence_path(str(file_path), case_dir=case_dir, vfs_lookup=vfs_lookup)
+    file_sha256 = (
+        _hash_cache.get(file_path, size=st.st_size, mtime_ns=st.st_mtime_ns)
+        if _hash_cache is not None
+        else None
+    )
+    if not file_sha256:
+        file_sha256 = hashlib.sha256(raw_bytes).hexdigest().lower()
+        if _hash_cache is not None:
+            _hash_cache.put(file_path, file_sha256, size=st.st_size, mtime_ns=st.st_mtime_ns)
+
+    fname_low = file_path.name.lower()
+    for rh in raw_hits:
+        rh["source_file"] = restored_src
+        rh["_sha256"] = file_sha256
+        rh["_fname_low"] = fname_low
+    return raw_hits
 
 
 def _collect_raw_scannable_files(
@@ -1257,33 +1302,33 @@ def _collect_raw_scannable_files(
             (case_dir / "carved", "carved_files", "Carved File"),
         ]
 
+    _reg_skip_exts = {".reg", ".txt", ".log", ".xml", ".json", ".ini", ".cfg", ".csv"}
+    _hive_prefixes = ("NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "AMCACHE.HVE", "DEFAULT")
+    _special_skip_names = {"$MFT", "$J", "$USNJRNL", "SRUDB.DAT", "WEBCACHEV01.DAT"}
+
     for root_dir, tbl_label, art_label in scan_roots:
         if not root_dir.exists() or not root_dir.is_dir():
             continue
-        for fpath in root_dir.rglob("*"):
-            try:
-                if not fpath.is_file():
-                    continue
-                ext = fpath.suffix.lower()
-                if ext in _RAW_BINARY_SKIP_EXTS:
-                    continue
-                parts_low = {p.lower() for p in fpath.parts}
-                if ("registry" in parts_low or "clean_hives" in parts_low) and ext not in {
-                    ".reg", ".txt", ".log", ".xml", ".json", ".ini", ".cfg", ".csv"
-                }:
-                    fname_up = fpath.name.upper()
-                    if any(
-                        fname_up.startswith(h)
-                        for h in ("NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "AMCACHE.HVE", "DEFAULT")
-                    ):
+        for dirpath, _dirnames, filenames in os.walk(root_dir):
+            dir_parts_low = {p.lower() for p in Path(dirpath).parts}
+            in_reg_dir = ("registry" in dir_parts_low) or ("clean_hives" in dir_parts_low)
+            for fname in filenames:
+                try:
+                    ext = os.path.splitext(fname)[1].lower()
+                    if ext in _RAW_BINARY_SKIP_EXTS:
                         continue
-                if fpath.name.upper() in {"$MFT", "$J", "$USNJRNL", "SRUDB.DAT", "WEBCACHEV01.DAT"}:
+                    fname_up = fname.upper()
+                    if in_reg_dir and ext not in _reg_skip_exts:
+                        if fname_up.startswith(_hive_prefixes):
+                            continue
+                    if fname_up in _special_skip_names:
+                        continue
+                    fpath = Path(dirpath) / fname
+                    st_size = fpath.stat().st_size
+                    if 0 < st_size <= _MAX_RAW_SCAN_FILE_BYTES:
+                        candidates.append((fpath, tbl_label, art_label))
+                except Exception:
                     continue
-                st_size = fpath.stat().st_size
-                if 0 < st_size <= _MAX_RAW_SCAN_FILE_BYTES:
-                    candidates.append((fpath, tbl_label, art_label))
-            except Exception:
-                continue
 
     def _priority_key(item: Tuple[Path, str, str]) -> Tuple[int, str]:
         p_str = str(item[0]).replace("/", "\\").lower()
