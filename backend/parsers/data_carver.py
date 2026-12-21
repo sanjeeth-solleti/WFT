@@ -9,17 +9,19 @@ Pure-Python, high-speed, zero-false-positive multi-threaded file carver supporti
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import io
 import os
 import re
 import shutil
 import struct
+import sys
 import threading
 import time
 import zipfile
 import zlib
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -144,6 +146,30 @@ class _ScanWindow:
     region_min_offset: int
     hard_limit: int
     source_region: str
+
+
+@dataclass
+class _WindowBatch:
+    stream_key: str
+    read_start: int
+    read_end: int
+    windows: List[_ScanWindow]
+
+
+_COALESCE_MAX_GAP = 1024 * 1024  # 1 MiB max allocated gap bridged when batching fragmented runs
+_PROC_STREAM_CACHE: Dict[str, "_ThreadSafeStream"] = {}
+
+
+def _close_proc_streams() -> None:
+    for st in list(_PROC_STREAM_CACHE.values()):
+        try:
+            st.close()
+        except Exception:
+            pass
+    _PROC_STREAM_CACHE.clear()
+
+
+atexit.register(_close_proc_streams)
 
 
 _STREAM_GRAPH_ATTRS = (
@@ -1422,6 +1448,478 @@ def _validate_lnk(sub: bytes) -> Optional[bytes]:
     return sub[:pos]
 
 
+def _scan_window_impl(
+    win: _ScanWindow,
+    stream: _ThreadSafeStream,
+    prefetched_buf: Optional[bytes] = None,
+    prefetched_base: int = 0,
+) -> List[_CarveCandidate]:
+    primary_len = win.c_end - win.c_start
+    if primary_len <= 0:
+        return []
+
+    need_len = min(win.hard_limit - win.c_start, primary_len + HEADER_OVERLAP)
+    if (
+        prefetched_buf is not None
+        and win.c_start >= prefetched_base
+        and (win.c_start - prefetched_base + need_len) <= len(prefetched_buf)
+    ):
+        rel_start = win.c_start - prefetched_base
+        buf = prefetched_buf if (rel_start == 0 and need_len == len(prefetched_buf)) else prefetched_buf[rel_start : rel_start + need_len]
+    else:
+        buf = stream.read_at(win.c_start, need_len)
+
+    if not buf or (buf[0] == 0 and buf[-1] == 0 and buf.count(0) == len(buf)):
+        return []
+
+    hits: List[_CarveCandidate] = []
+
+    def _make_reader(abs_offset: int, max_len: int) -> Callable[[int], bytes]:
+        avail = max(0, min(max_len, win.hard_limit - abs_offset))
+
+        def _reader(req_len: int) -> bytes:
+            take = min(req_len, avail)
+            if take <= 0:
+                return b""
+            rel = abs_offset - win.c_start
+            if 0 <= rel and rel + take <= len(buf):
+                return buf[rel : rel + take]
+            if prefetched_buf is not None:
+                p_rel = abs_offset - prefetched_base
+                if 0 <= p_rel and p_rel + take <= len(prefetched_buf):
+                    return prefetched_buf[p_rel : p_rel + take]
+            return stream.read_at(abs_offset, take)
+
+        return _reader
+
+    # 1. JPEG (FFD8FF)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_JPG, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        if idx + 4 <= len(buf):
+            b3 = buf[idx + 3]
+            if 0xC0 <= b3 <= 0xFE and b3 not in (0xD8, 0xD9, 0xFF):
+                abs_off = win.c_start + idx
+                reader = _make_reader(abs_off, MAX_JPG_SIZE)
+                # Fast 64 KiB structural pre-check (in-buffer, zero extra I/O) before 2 MiB / 25 MiB reads
+                probe = reader(65536)
+                blob = _validate_jpeg(probe)
+                sub = probe
+                if blob is None and len(probe) == 65536 and _jpeg_needs_more_data(probe):
+                    sub = reader(2 * 1024 * 1024)
+                    blob = _validate_jpeg(sub)
+                    if blob is None and len(sub) == 2 * 1024 * 1024 and _jpeg_needs_more_data(sub):
+                        blob = _validate_jpeg(reader(MAX_JPG_SIZE))
+                if blob is not None:
+                    hits.append(
+                        _CarveCandidate(
+                            file_type="jpg",
+                            extension="jpg",
+                            offset_bytes=abs_off,
+                            size_bytes=len(blob),
+                            header_sig="FFD8FF",
+                            source_region=win.source_region,
+                            stream_key=win.stream_key,
+                            sha256=hashlib.sha256(blob).hexdigest(),
+                            blob=blob if len(blob) <= 524288 else None,
+                        )
+                    )
+                    pos = idx + len(blob)
+                    continue
+                # If outer JPEG failed (e.g. truncated photo missing FFD9) and starts with EXIF APP1
+                # (or JFIF APP0 followed by EXIF APP1), skip past the APP1 segment so embedded EXIF
+                # thumbnails inside truncated photos are never carved as standalone false positives.
+                if len(sub) >= 12 and sub[:4] == b"\xff\xd8\xff\xe1" and sub[6:12] == b"Exif\x00\x00":
+                    app1_len = struct.unpack_from(">H", sub, 4)[0]
+                    if app1_len >= 8:
+                        pos = idx + 4 + app1_len
+                        continue
+                elif len(sub) >= 20 and sub[:4] == b"\xff\xd8\xff\xe0":
+                    app0_len = struct.unpack_from(">H", sub, 4)[0]
+                    nxt_m = 4 + app0_len
+                    if app0_len >= 2 and nxt_m + 10 <= len(sub) and sub[nxt_m : nxt_m + 2] == b"\xff\xe1" and sub[nxt_m + 4 : nxt_m + 10] == b"Exif\x00\x00":
+                        app1_len = struct.unpack_from(">H", sub, nxt_m + 2)[0]
+                        if app1_len >= 8:
+                            pos = idx + nxt_m + 2 + app1_len
+                            continue
+        pos = idx + 1
+
+    # 2. PNG (89504E470D0A1A0A)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_PNG, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        reader = _make_reader(abs_off, MAX_PNG_SIZE)
+        hdr33 = reader(33)
+        if (
+            len(hdr33) == 33
+            and hdr33[12:16] == b"IHDR"
+            and struct.unpack_from(">I", hdr33, 8)[0] == 13
+            and (zlib.crc32(hdr33[12:29]) & 0xFFFFFFFF) == struct.unpack_from(">I", hdr33, 29)[0]
+        ):
+            sub = reader(4 * 1024 * 1024)
+            blob = _validate_png(sub)
+            if blob is None and len(sub) == 4 * 1024 * 1024:
+                blob = _validate_png(reader(MAX_PNG_SIZE))
+            if blob is not None:
+                hits.append(
+                    _CarveCandidate(
+                        file_type="png",
+                        extension="png",
+                        offset_bytes=abs_off,
+                        size_bytes=len(blob),
+                        header_sig="89504E470D0A1A0A",
+                        source_region=win.source_region,
+                        stream_key=win.stream_key,
+                        sha256=hashlib.sha256(blob).hexdigest(),
+                        blob=blob if len(blob) <= 524288 else None,
+                    )
+                )
+        pos = idx + 1
+
+    # 3. GIF (GIF87a / GIF89a)
+    for gif_sig in (SIG_GIF87, SIG_GIF89):
+        pos = 0
+        while pos < primary_len:
+            idx = buf.find(gif_sig, pos)
+            if idx < 0 or idx >= primary_len:
+                break
+            abs_off = win.c_start + idx
+            reader = _make_reader(abs_off, MAX_GIF_SIZE)
+            sub = reader(2 * 1024 * 1024)
+            blob = _validate_gif(sub)
+            if blob is None and len(sub) == 2 * 1024 * 1024:
+                blob = _validate_gif(reader(MAX_GIF_SIZE))
+            if blob is not None:
+                hits.append(
+                    _CarveCandidate(
+                        file_type="gif",
+                        extension="gif",
+                        offset_bytes=abs_off,
+                        size_bytes=len(blob),
+                        header_sig="47494638",
+                        source_region=win.source_region,
+                        stream_key=win.stream_key,
+                        sha256=hashlib.sha256(blob).hexdigest(),
+                        blob=blob if len(blob) <= 524288 else None,
+                    )
+                )
+            pos = idx + 1
+
+    # 4. PDF (%PDF-1. / %PDF-2.)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_PDF, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        reader = _make_reader(abs_off, MAX_PDF_SIZE)
+        hdr8 = reader(16)
+        if len(hdr8) >= 8 and hdr8[5:7] in (b"1.", b"2.") and (48 <= hdr8[7] <= 57):
+            sub = reader(4 * 1024 * 1024)
+            blob = _validate_pdf(sub)
+            if blob is None and len(sub) == 4 * 1024 * 1024:
+                blob = _validate_pdf(reader(MAX_PDF_SIZE))
+            if blob is not None:
+                hits.append(
+                    _CarveCandidate(
+                        file_type="pdf",
+                        extension="pdf",
+                        offset_bytes=abs_off,
+                        size_bytes=len(blob),
+                        header_sig="255044462D",
+                        source_region=win.source_region,
+                        stream_key=win.stream_key,
+                        sha256=hashlib.sha256(blob).hexdigest(),
+                        blob=blob if len(blob) <= 524288 else None,
+                    )
+                )
+        pos = idx + 1
+
+    # 5. ZIP / DOCX / XLSX / PPTX via EOCD (PK\x05\x06)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_EOCD, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_eocd = win.c_start + idx
+        eocd = buf[idx : idx + 22] if idx + 22 <= len(buf) else stream.read_at(abs_eocd, 22)
+        if len(eocd) == 22:
+            disk_no, cd_disk, _ent_d, ent_tot, cd_size, cd_off, cmt_len = struct.unpack_from(
+                "<HHHHIIH", eocd, 4
+            )
+            if disk_no == 0 and cd_disk == 0 and ent_tot >= 1 and cd_size >= 46:
+                z_start = abs_eocd - (cd_size + cd_off)
+                z_end = abs_eocd + 22 + cmt_len
+                z_len = z_end - z_start
+                if (
+                    win.region_min_offset <= z_start < abs_eocd
+                    and z_end <= win.hard_limit
+                    and 30 <= z_len <= MAX_ZIP_SIZE
+                ):
+                    z_reader = _make_reader(z_start, z_len)
+                    local_hdr = z_reader(4)
+                    if local_hdr == SIG_ZIP_LOCAL:
+                        blob = z_reader(z_len)
+                        if len(blob) == z_len:
+                            cls_res = _validate_zip_ooxml(blob)
+                            if cls_res is not None:
+                                ftype, ext = cls_res
+                                hits.append(
+                                    _CarveCandidate(
+                                        file_type=ftype,
+                                        extension=ext,
+                                        offset_bytes=z_start,
+                                        size_bytes=z_len,
+                                        header_sig="504B0304",
+                                        source_region=win.source_region,
+                                        stream_key=win.stream_key,
+                                        sha256=hashlib.sha256(blob).hexdigest(),
+                                        blob=blob if z_len <= 524288 else None,
+                                    )
+                                )
+        pos = idx + 1
+
+    # 6. SQLite 3 (SQLite format 3\x00)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_SQLITE, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        blob = _validate_sqlite(_make_reader(abs_off, MAX_SQLITE_SIZE))
+        if blob is not None:
+            hits.append(
+                _CarveCandidate(
+                    file_type="sqlite",
+                    extension="sqlite",
+                    offset_bytes=abs_off,
+                    size_bytes=len(blob),
+                    header_sig="53514C69746520666F726D6174203300",
+                    source_region=win.source_region,
+                    stream_key=win.stream_key,
+                    sha256=hashlib.sha256(blob).hexdigest(),
+                    blob=blob if len(blob) <= 524288 else None,
+                )
+            )
+        pos = idx + 1
+
+    # 7. EVTX (ElfFile\x00)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_EVTX, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        blob = _validate_evtx(_make_reader(abs_off, MAX_EVTX_SIZE))
+        if blob is not None:
+            hits.append(
+                _CarveCandidate(
+                    file_type="evtx",
+                    extension="evtx",
+                    offset_bytes=abs_off,
+                    size_bytes=len(blob),
+                    header_sig="456C6646696C6500",
+                    source_region=win.source_region,
+                    stream_key=win.stream_key,
+                    sha256=hashlib.sha256(blob).hexdigest(),
+                    blob=blob if len(blob) <= 524288 else None,
+                )
+            )
+        pos = idx + 1
+
+    # 8. Registry Hive (regf)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_REGF, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        blob = _validate_regf(_make_reader(abs_off, MAX_REGF_SIZE))
+        if blob is not None:
+            hits.append(
+                _CarveCandidate(
+                    file_type="regf",
+                    extension="regf",
+                    offset_bytes=abs_off,
+                    size_bytes=len(blob),
+                    header_sig="72656766",
+                    source_region=win.source_region,
+                    stream_key=win.stream_key,
+                    sha256=hashlib.sha256(blob).hexdigest(),
+                    blob=blob if len(blob) <= 524288 else None,
+                )
+            )
+        pos = idx + 1
+
+    # 9. PE Executable / DLL (anchor on 4-byte PE\0\0 and look back [0x40..0x1000] for MZ -> O(1) vs 2-byte MZ scan)
+    if HAS_PEFILE:
+        tail_peek = b""
+        if (
+            win.c_start + len(buf) < win.hard_limit
+            and buf.find(SIG_MZ, max(0, primary_len - 0x1000), primary_len) >= 0
+        ):
+            tail_end = win.c_start + len(buf)
+            tail_len = min(0x1020, win.hard_limit - tail_end)
+            if prefetched_buf is not None:
+                p_rel = tail_end - prefetched_base
+                if 0 <= p_rel and p_rel + tail_len <= len(prefetched_buf):
+                    tail_peek = prefetched_buf[p_rel : p_rel + tail_len]
+                else:
+                    tail_peek = stream.read_at(tail_end, tail_len)
+            else:
+                tail_peek = stream.read_at(tail_end, tail_len)
+        pe_search_buf = buf + tail_peek if tail_peek else buf
+        seen_mz_offsets: Set[int] = set()
+        pe_pos = 0x40
+        pe_limit = min(len(pe_search_buf), primary_len + 0x1000)
+        while pe_pos < pe_limit:
+            pe_idx = pe_search_buf.find(b"PE\x00\x00", pe_pos, pe_limit)
+            if pe_idx < 0:
+                break
+            mz_min = max(0, pe_idx - 0x1000)
+            mz_max = min(primary_len, pe_idx - 0x3F)
+            mpos = mz_min
+            while mpos < mz_max:
+                idx = buf.find(SIG_MZ, mpos, mz_max)
+                if idx < 0:
+                    break
+                if idx not in seen_mz_offsets:
+                    e_lfanew = -1
+                    reader_pe: Optional[Callable[[int], bytes]] = None
+                    if idx + 0x40 <= len(buf):
+                        e_lfanew = struct.unpack_from("<I", buf, idx + 0x3C)[0]
+                    else:
+                        reader_pe = _make_reader(win.c_start + idx, MAX_PE_SIZE)
+                        mz_hdr = reader_pe(0x40)
+                        if len(mz_hdr) >= 0x40:
+                            e_lfanew = struct.unpack_from("<I", mz_hdr, 0x3C)[0]
+                    if e_lfanew == (pe_idx - idx) and 0x40 <= e_lfanew <= 0x1000:
+                        seen_mz_offsets.add(idx)
+                        abs_off = win.c_start + idx
+                        reader = reader_pe if reader_pe is not None else _make_reader(abs_off, MAX_PE_SIZE)
+                        quick_hdr = (
+                            pe_search_buf[idx : idx + e_lfanew + 24]
+                            if (idx + e_lfanew + 24) <= len(pe_search_buf)
+                            else reader(e_lfanew + 24)
+                        )
+                        pe_res = _validate_pe(reader, quick_hdr)
+                        if pe_res is not None:
+                            ext, blob = pe_res
+                            hits.append(
+                                _CarveCandidate(
+                                    file_type=ext,
+                                    extension=ext,
+                                    offset_bytes=abs_off,
+                                    size_bytes=len(blob),
+                                    header_sig="4D5A",
+                                    source_region=win.source_region,
+                                    stream_key=win.stream_key,
+                                    sha256=hashlib.sha256(blob).hexdigest(),
+                                    blob=blob if len(blob) <= 524288 else None,
+                                )
+                            )
+                mpos = idx + 1
+            pe_pos = pe_idx + 4
+
+    # 10. Windows Shell Link LNK (4C000000 + CLSID)
+    pos = 0
+    while pos < primary_len:
+        idx = buf.find(SIG_LNK, pos)
+        if idx < 0 or idx >= primary_len:
+            break
+        abs_off = win.c_start + idx
+        reader = _make_reader(abs_off, MAX_LNK_SIZE)
+        sub = reader(65536)
+        blob = _validate_lnk(sub)
+        if blob is None and len(sub) == 65536:
+            blob = _validate_lnk(reader(MAX_LNK_SIZE))
+        if blob is not None:
+            hits.append(
+                _CarveCandidate(
+                    file_type="lnk",
+                    extension="lnk",
+                    offset_bytes=abs_off,
+                    size_bytes=len(blob),
+                    header_sig="4C000000",
+                    source_region=win.source_region,
+                    stream_key=win.stream_key,
+                    sha256=hashlib.sha256(blob).hexdigest(),
+                    blob=blob,
+                )
+            )
+        pos = idx + 1
+
+    return hits
+
+
+def _scan_window_batch(batch: _WindowBatch, stream: _ThreadSafeStream) -> List[_CarveCandidate]:
+    if len(batch.windows) == 1:
+        return _scan_window_impl(batch.windows[0], stream)
+    batch_buf = stream.read_at(batch.read_start, batch.read_end - batch.read_start)
+    if not batch_buf or (batch_buf[0] == 0 and batch_buf[-1] == 0 and batch_buf.count(0) == len(batch_buf)):
+        return []
+    out: List[_CarveCandidate] = []
+    for win in batch.windows:
+        out.extend(
+            _scan_window_impl(
+                win,
+                stream,
+                prefetched_buf=batch_buf,
+                prefetched_base=batch.read_start,
+            )
+        )
+    return out
+
+
+def _scan_batch_process_worker(batch: _WindowBatch) -> List[_CarveCandidate]:
+    stream = _PROC_STREAM_CACHE.get(batch.stream_key)
+    if stream is None:
+        stream = _ThreadSafeStream(Path(batch.stream_key))
+        _PROC_STREAM_CACHE[batch.stream_key] = stream
+    return _scan_window_batch(batch, stream)
+
+
+def _coalesce_windows(windows: List[_ScanWindow], max_batch_span: int) -> List[_WindowBatch]:
+    if not windows:
+        return []
+    batches: List[_WindowBatch] = []
+    cur_wins: List[_ScanWindow] = []
+    cur_key = ""
+    cur_start = 0
+    cur_end = 0
+    limit_span = max(CHUNK_SIZE, max_batch_span) + HEADER_OVERLAP
+
+    for w in windows:
+        w_need_end = min(w.hard_limit, w.c_end + HEADER_OVERLAP)
+        if (
+            cur_wins
+            and w.stream_key == cur_key
+            and w.c_start >= cur_start
+            and (w.c_start - cur_end) <= _COALESCE_MAX_GAP
+            and (max(cur_end, w_need_end) - cur_start) <= limit_span
+        ):
+            cur_wins.append(w)
+            if w_need_end > cur_end:
+                cur_end = w_need_end
+        else:
+            if cur_wins:
+                batches.append(_WindowBatch(cur_key, cur_start, cur_end, cur_wins))
+            cur_wins = [w]
+            cur_key = w.stream_key
+            cur_start = w.c_start
+            cur_end = w_need_end
+
+    if cur_wins:
+        batches.append(_WindowBatch(cur_key, cur_start, cur_end, cur_wins))
+    return batches
+
+
+
 class DataCarver:
     """
     High-speed multi-threaded forensic data carver with strict structural verification.
@@ -1604,390 +2102,7 @@ class DataCarver:
         win: _ScanWindow,
         streams: Dict[str, _ThreadSafeStream],
     ) -> List[_CarveCandidate]:
-        stream = streams[win.stream_key]
-        primary_len = win.c_end - win.c_start
-        if primary_len <= 0:
-            return []
-
-        buf = stream.read_at(win.c_start, min(win.hard_limit - win.c_start, primary_len + HEADER_OVERLAP))
-        if not buf or buf.count(0) == len(buf):
-            return []
-
-        hits: List[_CarveCandidate] = []
-
-        def _make_reader(abs_offset: int, max_len: int) -> Callable[[int], bytes]:
-            avail = max(0, min(max_len, win.hard_limit - abs_offset))
-
-            def _reader(req_len: int) -> bytes:
-                take = min(req_len, avail)
-                if take <= 0:
-                    return b""
-                rel = abs_offset - win.c_start
-                if 0 <= rel and rel + take <= len(buf):
-                    return buf[rel : rel + take]
-                return stream.read_at(abs_offset, take)
-
-            return _reader
-
-        # 1. JPEG (FFD8FF)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_JPG, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            if idx + 4 <= len(buf):
-                b3 = buf[idx + 3]
-                if 0xC0 <= b3 <= 0xFE and b3 not in (0xD8, 0xD9, 0xFF):
-                    abs_off = win.c_start + idx
-                    reader = _make_reader(abs_off, MAX_JPG_SIZE)
-                    # Fast 64 KiB structural pre-check (in-buffer, zero extra I/O) before 2 MiB / 25 MiB reads
-                    probe = reader(65536)
-                    blob = _validate_jpeg(probe)
-                    sub = probe
-                    if blob is None and len(probe) == 65536 and _jpeg_needs_more_data(probe):
-                        sub = reader(2 * 1024 * 1024)
-                        blob = _validate_jpeg(sub)
-                        if blob is None and len(sub) == 2 * 1024 * 1024 and _jpeg_needs_more_data(sub):
-                            blob = _validate_jpeg(reader(MAX_JPG_SIZE))
-                    if blob is not None:
-                        hits.append(
-                            _CarveCandidate(
-                                file_type="jpg",
-                                extension="jpg",
-                                offset_bytes=abs_off,
-                                size_bytes=len(blob),
-                                header_sig="FFD8FF",
-                                source_region=win.source_region,
-                                stream_key=win.stream_key,
-                                sha256=hashlib.sha256(blob).hexdigest(),
-                                blob=blob if len(blob) <= 524288 else None,
-                            )
-                        )
-                        pos = idx + len(blob)
-                        continue
-                    # If outer JPEG failed (e.g. truncated photo missing FFD9) and starts with EXIF APP1
-                    # (or JFIF APP0 followed by EXIF APP1), skip past the APP1 segment so embedded EXIF
-                    # thumbnails inside truncated photos are never carved as standalone false positives.
-                    if len(sub) >= 12 and sub[:4] == b"\xff\xd8\xff\xe1" and sub[6:12] == b"Exif\x00\x00":
-                        app1_len = struct.unpack_from(">H", sub, 4)[0]
-                        if app1_len >= 8:
-                            pos = idx + 4 + app1_len
-                            continue
-                    elif len(sub) >= 20 and sub[:4] == b"\xff\xd8\xff\xe0":
-                        app0_len = struct.unpack_from(">H", sub, 4)[0]
-                        nxt_m = 4 + app0_len
-                        if app0_len >= 2 and nxt_m + 10 <= len(sub) and sub[nxt_m : nxt_m + 2] == b"\xff\xe1" and sub[nxt_m + 4 : nxt_m + 10] == b"Exif\x00\x00":
-                            app1_len = struct.unpack_from(">H", sub, nxt_m + 2)[0]
-                            if app1_len >= 8:
-                                pos = idx + nxt_m + 2 + app1_len
-                                continue
-            pos = idx + 1
-
-        # 2. PNG (89504E470D0A1A0A)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_PNG, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            reader = _make_reader(abs_off, MAX_PNG_SIZE)
-            hdr33 = reader(33)
-            if (
-                len(hdr33) == 33
-                and hdr33[12:16] == b"IHDR"
-                and struct.unpack_from(">I", hdr33, 8)[0] == 13
-                and (zlib.crc32(hdr33[12:29]) & 0xFFFFFFFF) == struct.unpack_from(">I", hdr33, 29)[0]
-            ):
-                sub = reader(4 * 1024 * 1024)
-                blob = _validate_png(sub)
-                if blob is None and len(sub) == 4 * 1024 * 1024:
-                    blob = _validate_png(reader(MAX_PNG_SIZE))
-                if blob is not None:
-                    hits.append(
-                        _CarveCandidate(
-                            file_type="png",
-                            extension="png",
-                            offset_bytes=abs_off,
-                            size_bytes=len(blob),
-                            header_sig="89504E470D0A1A0A",
-                            source_region=win.source_region,
-                            stream_key=win.stream_key,
-                            sha256=hashlib.sha256(blob).hexdigest(),
-                            blob=blob if len(blob) <= 524288 else None,
-                        )
-                    )
-            pos = idx + 1
-
-        # 3. GIF (GIF87a / GIF89a)
-        for gif_sig in (SIG_GIF87, SIG_GIF89):
-            pos = 0
-            while pos < primary_len:
-                idx = buf.find(gif_sig, pos)
-                if idx < 0 or idx >= primary_len:
-                    break
-                abs_off = win.c_start + idx
-                reader = _make_reader(abs_off, MAX_GIF_SIZE)
-                sub = reader(2 * 1024 * 1024)
-                blob = _validate_gif(sub)
-                if blob is None and len(sub) == 2 * 1024 * 1024:
-                    blob = _validate_gif(reader(MAX_GIF_SIZE))
-                if blob is not None:
-                    hits.append(
-                        _CarveCandidate(
-                            file_type="gif",
-                            extension="gif",
-                            offset_bytes=abs_off,
-                            size_bytes=len(blob),
-                            header_sig="47494638",
-                            source_region=win.source_region,
-                            stream_key=win.stream_key,
-                            sha256=hashlib.sha256(blob).hexdigest(),
-                            blob=blob if len(blob) <= 524288 else None,
-                        )
-                    )
-                pos = idx + 1
-
-        # 4. PDF (%PDF-1. / %PDF-2.)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_PDF, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            reader = _make_reader(abs_off, MAX_PDF_SIZE)
-            hdr8 = reader(16)
-            if len(hdr8) >= 8 and hdr8[5:7] in (b"1.", b"2.") and (48 <= hdr8[7] <= 57):
-                sub = reader(4 * 1024 * 1024)
-                blob = _validate_pdf(sub)
-                if blob is None and len(sub) == 4 * 1024 * 1024:
-                    blob = _validate_pdf(reader(MAX_PDF_SIZE))
-                if blob is not None:
-                    hits.append(
-                        _CarveCandidate(
-                            file_type="pdf",
-                            extension="pdf",
-                            offset_bytes=abs_off,
-                            size_bytes=len(blob),
-                            header_sig="255044462D",
-                            source_region=win.source_region,
-                            stream_key=win.stream_key,
-                            sha256=hashlib.sha256(blob).hexdigest(),
-                            blob=blob if len(blob) <= 524288 else None,
-                        )
-                    )
-            pos = idx + 1
-
-        # 5. ZIP / DOCX / XLSX / PPTX via EOCD (PK\x05\x06)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_EOCD, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_eocd = win.c_start + idx
-            eocd = buf[idx : idx + 22] if idx + 22 <= len(buf) else stream.read_at(abs_eocd, 22)
-            if len(eocd) == 22:
-                disk_no, cd_disk, _ent_d, ent_tot, cd_size, cd_off, cmt_len = struct.unpack_from(
-                    "<HHHHIIH", eocd, 4
-                )
-                if disk_no == 0 and cd_disk == 0 and ent_tot >= 1 and cd_size >= 46:
-                    z_start = abs_eocd - (cd_size + cd_off)
-                    z_end = abs_eocd + 22 + cmt_len
-                    z_len = z_end - z_start
-                    if (
-                        win.region_min_offset <= z_start < abs_eocd
-                        and z_end <= win.hard_limit
-                        and 30 <= z_len <= MAX_ZIP_SIZE
-                    ):
-                        local_hdr = (
-                            buf[z_start - win.c_start : z_start - win.c_start + 4]
-                            if (win.c_start <= z_start and (z_start - win.c_start + 4) <= len(buf))
-                            else stream.read_at(z_start, 4)
-                        )
-                        if local_hdr == SIG_ZIP_LOCAL:
-                            rel_s = z_start - win.c_start
-                            blob = (
-                                buf[rel_s : rel_s + z_len]
-                                if (0 <= rel_s and rel_s + z_len <= len(buf))
-                                else stream.read_at(z_start, z_len)
-                            )
-                            if len(blob) == z_len:
-                                cls_res = _validate_zip_ooxml(blob)
-                                if cls_res is not None:
-                                    ftype, ext = cls_res
-                                    hits.append(
-                                        _CarveCandidate(
-                                            file_type=ftype,
-                                            extension=ext,
-                                            offset_bytes=z_start,
-                                            size_bytes=z_len,
-                                            header_sig="504B0304",
-                                            source_region=win.source_region,
-                                            stream_key=win.stream_key,
-                                            sha256=hashlib.sha256(blob).hexdigest(),
-                                            blob=blob if z_len <= 524288 else None,
-                                        )
-                                    )
-            pos = idx + 1
-
-        # 6. SQLite 3 (SQLite format 3\x00)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_SQLITE, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            blob = _validate_sqlite(_make_reader(abs_off, MAX_SQLITE_SIZE))
-            if blob is not None:
-                hits.append(
-                    _CarveCandidate(
-                        file_type="sqlite",
-                        extension="sqlite",
-                        offset_bytes=abs_off,
-                        size_bytes=len(blob),
-                        header_sig="53514C69746520666F726D6174203300",
-                        source_region=win.source_region,
-                        stream_key=win.stream_key,
-                        sha256=hashlib.sha256(blob).hexdigest(),
-                        blob=blob if len(blob) <= 524288 else None,
-                    )
-                )
-            pos = idx + 1
-
-        # 7. EVTX (ElfFile\x00)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_EVTX, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            blob = _validate_evtx(_make_reader(abs_off, MAX_EVTX_SIZE))
-            if blob is not None:
-                hits.append(
-                    _CarveCandidate(
-                        file_type="evtx",
-                        extension="evtx",
-                        offset_bytes=abs_off,
-                        size_bytes=len(blob),
-                        header_sig="456C6646696C6500",
-                        source_region=win.source_region,
-                        stream_key=win.stream_key,
-                        sha256=hashlib.sha256(blob).hexdigest(),
-                        blob=blob if len(blob) <= 524288 else None,
-                    )
-                )
-            pos = idx + 1
-
-        # 8. Registry Hive (regf)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_REGF, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            blob = _validate_regf(_make_reader(abs_off, MAX_REGF_SIZE))
-            if blob is not None:
-                hits.append(
-                    _CarveCandidate(
-                        file_type="regf",
-                        extension="regf",
-                        offset_bytes=abs_off,
-                        size_bytes=len(blob),
-                        header_sig="72656766",
-                        source_region=win.source_region,
-                        stream_key=win.stream_key,
-                        sha256=hashlib.sha256(blob).hexdigest(),
-                        blob=blob if len(blob) <= 524288 else None,
-                    )
-                )
-            pos = idx + 1
-
-        # 9. PE Executable / DLL (anchor on 4-byte PE\0\0 and look back [0x40..0x1000] for MZ -> O(1) vs 2-byte MZ scan)
-        if HAS_PEFILE:
-            tail_peek = b""
-            if win.c_start + len(buf) < win.hard_limit:
-                tail_peek = stream.read_at(win.c_start + len(buf), min(0x1020, win.hard_limit - (win.c_start + len(buf))))
-            pe_search_buf = buf + tail_peek if tail_peek else buf
-            seen_mz_offsets: Set[int] = set()
-            pe_pos = 0x40
-            pe_limit = min(len(pe_search_buf), primary_len + 0x1000)
-            while pe_pos < pe_limit:
-                pe_idx = pe_search_buf.find(b"PE\x00\x00", pe_pos, pe_limit)
-                if pe_idx < 0:
-                    break
-                mz_min = max(0, pe_idx - 0x1000)
-                mz_max = min(primary_len, pe_idx - 0x3F)
-                mpos = mz_min
-                while mpos < mz_max:
-                    idx = buf.find(SIG_MZ, mpos, mz_max)
-                    if idx < 0:
-                        break
-                    if idx not in seen_mz_offsets:
-                        e_lfanew = -1
-                        reader_pe: Optional[Callable[[int], bytes]] = None
-                        if idx + 0x40 <= len(buf):
-                            e_lfanew = struct.unpack_from("<I", buf, idx + 0x3C)[0]
-                        else:
-                            reader_pe = _make_reader(win.c_start + idx, MAX_PE_SIZE)
-                            mz_hdr = reader_pe(0x40)
-                            if len(mz_hdr) >= 0x40:
-                                e_lfanew = struct.unpack_from("<I", mz_hdr, 0x3C)[0]
-                        if e_lfanew == (pe_idx - idx) and 0x40 <= e_lfanew <= 0x1000:
-                            seen_mz_offsets.add(idx)
-                            abs_off = win.c_start + idx
-                            reader = reader_pe if reader_pe is not None else _make_reader(abs_off, MAX_PE_SIZE)
-                            quick_hdr = (
-                                pe_search_buf[idx : idx + e_lfanew + 24]
-                                if (idx + e_lfanew + 24) <= len(pe_search_buf)
-                                else reader(e_lfanew + 24)
-                            )
-                            pe_res = _validate_pe(reader, quick_hdr)
-                            if pe_res is not None:
-                                ext, blob = pe_res
-                                hits.append(
-                                    _CarveCandidate(
-                                        file_type=ext,
-                                        extension=ext,
-                                        offset_bytes=abs_off,
-                                        size_bytes=len(blob),
-                                        header_sig="4D5A",
-                                        source_region=win.source_region,
-                                        stream_key=win.stream_key,
-                                        sha256=hashlib.sha256(blob).hexdigest(),
-                                        blob=blob if len(blob) <= 524288 else None,
-                                    )
-                                )
-                    mpos = idx + 1
-                pe_pos = pe_idx + 4
-
-        # 10. Windows Shell Link LNK (4C000000 + CLSID)
-        pos = 0
-        while pos < primary_len:
-            idx = buf.find(SIG_LNK, pos)
-            if idx < 0 or idx >= primary_len:
-                break
-            abs_off = win.c_start + idx
-            reader = _make_reader(abs_off, MAX_LNK_SIZE)
-            sub = reader(65536)
-            blob = _validate_lnk(sub)
-            if blob is None and len(sub) == 65536:
-                blob = _validate_lnk(reader(MAX_LNK_SIZE))
-            if blob is not None:
-                hits.append(
-                    _CarveCandidate(
-                        file_type="lnk",
-                        extension="lnk",
-                        offset_bytes=abs_off,
-                        size_bytes=len(blob),
-                        header_sig="4C000000",
-                        source_region=win.source_region,
-                        stream_key=win.stream_key,
-                        sha256=hashlib.sha256(blob).hexdigest(),
-                        blob=blob,
-                    )
-                )
-            pos = idx + 1
-
-        return hits
+        return _scan_window_impl(win, streams[win.stream_key])
 
     def _suppress_nested_zips(self, candidates: List[_CarveCandidate]) -> List[_CarveCandidate]:
         """Suppress sub-ZIP fragments inside outer ZIP/OOXML archives and EXIF thumbnails inside outer JPEGs."""
@@ -2278,28 +2393,57 @@ class DataCarver:
 
             all_candidates: List[_CarveCandidate] = []
             if windows:
-                # Bounded sliding-window submission prevents RAM spikes on fragmented 500 GB images
-                max_in_flight = max(4, workers * 4)
-                win_iter = iter(windows)
-                with ThreadPoolExecutor(max_workers=workers) as executor:
-                    in_flight = set()
-                    for _ in range(min(max_in_flight, len(windows))):
-                        w_item = next(win_iter, None)
-                        if w_item is None:
-                            break
-                        in_flight.add(executor.submit(self._scan_window, w_item, streams))
+                batch_span = eff_chunk if not src.is_dir() else CHUNK_SIZE
+                batches = _coalesce_windows(windows, batch_span)
+                use_proc_pool = (
+                    not src.is_dir()
+                    and len(batches) > 1
+                    and workers > 1
+                    and not getattr(sys, "frozen", False)
+                )
 
+                def _drain_executor(ex: Any, submit_fn: Callable[[_WindowBatch], Any], max_inflight: int) -> None:
+                    b_iter = iter(batches)
+                    in_flight = set()
+                    for _ in range(min(max_inflight, len(batches))):
+                        b_item = next(b_iter, None)
+                        if b_item is None:
+                            break
+                        in_flight.add(submit_fn(b_item))
                     while in_flight:
                         done, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
                         for fut in done:
-                            batch = fut.result()
-                            if batch:
-                                all_candidates.extend(batch)
-                        while len(in_flight) < max_in_flight:
-                            w_item = next(win_iter, None)
-                            if w_item is None:
+                            res = fut.result()
+                            if res:
+                                all_candidates.extend(res)
+                        while len(in_flight) < max_inflight:
+                            b_item = next(b_iter, None)
+                            if b_item is None:
                                 break
-                            in_flight.add(executor.submit(self._scan_window, w_item, streams))
+                            in_flight.add(submit_fn(b_item))
+
+                if use_proc_pool:
+                    proc_workers = max(1, min(workers, os.cpu_count() or 4, 8, len(batches)))
+                    try:
+                        with ProcessPoolExecutor(max_workers=proc_workers) as p_exec:
+                            _drain_executor(
+                                p_exec,
+                                lambda b: p_exec.submit(_scan_batch_process_worker, b),
+                                max(4, proc_workers * 2),
+                            )
+                        use_proc_pool = True
+                    except (OSError, RuntimeError, PermissionError):
+                        all_candidates.clear()
+                        use_proc_pool = False
+
+                if not use_proc_pool:
+                    max_in_flight = max(4, workers * 4)
+                    with ThreadPoolExecutor(max_workers=workers) as t_exec:
+                        _drain_executor(
+                            t_exec,
+                            lambda b: t_exec.submit(_scan_window_batch, b, streams[b.stream_key]),
+                            max_in_flight,
+                        )
 
             all_candidates.sort(
                 key=lambda c: (c.source_region, c.offset_bytes, -c.size_bytes, c.file_type)
