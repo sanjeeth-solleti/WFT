@@ -499,7 +499,8 @@ class ProcessingPipeline:
         self.log_file = (self.case_dir / "processing.log").resolve()
 
         init_case_db(case_id)
-        DuckDBManager.configure_threads(case_id, self.max_workers)
+        from backend.db.engine import DEFAULT_DUCKDB_THREADS
+        DuckDBManager.configure_threads(case_id, min(self.max_workers, DEFAULT_DUCKDB_THREADS))
 
         # Initialize core components under case lock for safe DuckDB connection access
         self.extractor = _call_with_supported_kwargs(
