@@ -2195,6 +2195,98 @@ class EZToolRunner:
     # =========================================================================
     # TOOL 11: SrumECmd.exe (System Resource Usage Monitor)
     # =========================================================================
+    @staticmethod
+    def _find_esentutl() -> Optional[str]:
+        return shutil.which("esentutl.exe") or shutil.which("esentutl")
+
+    def _is_ese_dirty(self, db_path: Path) -> bool:
+        esentutl = self._find_esentutl()
+        if not esentutl or not db_path.is_file():
+            return False
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            proc = subprocess.run(
+                [esentutl, "/mh", str(db_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                creationflags=creationflags,
+            )
+            return "dirty shutdown" in (proc.stdout or "").lower()
+        except Exception:
+            return False
+
+    def _prepare_repaired_ese_copy(
+        self,
+        db_path: Path,
+        tmp_dir: Path,
+        log_prefix: str = "SRU",
+    ) -> Optional[Path]:
+        """
+        Copy an ESE database and sibling log/checkpoint files to a temporary directory,
+        attempt soft log replay (/r) and offline repair (/p) via esentutl.exe without
+        ever modifying staged forensic originals. Returns repaired DB path or None.
+        """
+        esentutl = self._find_esentutl()
+        if not esentutl or not db_path.is_file():
+            return None
+
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        pref_low = log_prefix.lower()
+        support_exts = {".log", ".chk", ".jrs", ".jfm"}
+        try:
+            for item in db_path.parent.iterdir():
+                if not item.is_file():
+                    continue
+                low_name = item.name.lower()
+                if item == db_path or item.suffix.lower() in support_exts or low_name.startswith(pref_low):
+                    dst = tmp_dir / item.name
+                    shutil.copy2(item, dst)
+                    try:
+                        os.chmod(dst, 0o666)
+                    except OSError:
+                        pass
+        except OSError as copy_err:
+            self._log(f"[ESE-Repair] Failed copying '{db_path.name}' to temp dir: {copy_err}", level="WARNING")
+            return None
+
+        copied_db = tmp_dir / db_path.name
+        if not copied_db.is_file():
+            return None
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            subprocess.run(
+                [esentutl, "/r", log_prefix, "/l", str(tmp_dir), "/s", str(tmp_dir), "/i"],
+                cwd=str(tmp_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                creationflags=creationflags,
+            )
+            if self._is_ese_dirty(copied_db):
+                p_proc = subprocess.run(
+                    [esentutl, "/p", str(copied_db), "/o"],
+                    cwd=str(tmp_dir),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=300,
+                    creationflags=creationflags,
+                )
+                if p_proc.returncode != 0 or self._is_ese_dirty(copied_db):
+                    return None
+        except Exception as rep_err:
+            self._log(f"[ESE-Repair] esentutl repair failed on '{db_path.name}': {rep_err}", level="WARNING")
+            return None
+
+        return copied_db if copied_db.is_file() and copied_db.stat().st_size > 0 else None
+
     def run_srum(
         self,
         srudb_file: Optional[Path] = None,
@@ -2239,20 +2331,85 @@ class EZToolRunner:
                 if target_software:
                     break
 
-        srum_exe = self._find_ez_binary_with_fallback("SrumECmd.exe", "WFT_EZ_SRUMECMD_EXE")
+        try:
+            srum_exe = self._find_ez_binary_with_fallback("SrumECmd.exe", "WFT_EZ_SRUMECMD_EXE")
+        except FileNotFoundError as fnf:
+            self._log(f"SrumECmd.exe missing: {fnf}", "WARNING")
+            with DuckDBManager.get_lock(self.case_id):
+                log_processing_event(
+                    case_id=self.case_id,
+                    module_name="SrumECmd",
+                    command_executed="find_ez_binary('SrumECmd.exe')",
+                    exit_code=-1,
+                    rows_ingested=0,
+                    duration_ms=0,
+                    status="SKIPPED",
+                    error_message=str(fnf),
+                )
+            return {}
+
+        def _run_srum_cmd(db_file: Path, csv_out: Path) -> subprocess.CompletedProcess:
+            cmd = [
+                str(srum_exe),
+                "-f",
+                str(db_file),
+                "--csv",
+                str(csv_out),
+            ]
+            if target_software and target_software.exists():
+                cmd.extend(["-r", str(target_software)])
+            return self._execute_subprocess("SrumECmd", cmd, timeout=None)
+
         out_dir = self._prepare_tool_out_dir(self.csv_out_dir / "srum")
+        is_dirty = self._is_ese_dirty(target_srudb)
+        ran_directly = False
 
-        cmd = [
-            str(srum_exe),
-            "-f",
-            str(target_srudb),
-            "--csv",
-            str(out_dir),
-        ]
-        if target_software and target_software.exists():
-            cmd.extend(["-r", str(target_software)])
+        if not is_dirty:
+            proc = _run_srum_cmd(target_srudb, out_dir)
+            ran_directly = True
+            if any(out_dir.glob("*.csv")):
+                return self.ingest_csv_directory("srum", out_dir)
+            out_txt = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+            is_dirty = any(tok in out_txt for tok in ("dirty", "access denied", "esent", "jetinit"))
 
-        self._execute_subprocess("SrumECmd", cmd, timeout=None)
+        if is_dirty or not ran_directly:
+            self._log(
+                f"[SrumECmd] '{target_srudb.name}' requires ESE recovery (Dirty Shutdown). "
+                "Attempting esentutl repair on temporary copy..."
+            )
+            tmp_fix_dir = Path(tempfile.mkdtemp(prefix="wft_srum_fix_"))
+            try:
+                repaired_db = self._prepare_repaired_ese_copy(target_srudb, tmp_fix_dir, log_prefix="SRU")
+                if repaired_db is not None:
+                    out_dir = self._prepare_tool_out_dir(self.csv_out_dir / "srum")
+                    _run_srum_cmd(repaired_db, out_dir)
+                else:
+                    self._log(
+                        f"[SrumECmd] Could not repair dirty '{target_srudb.name}' via esentutl. Skipping SrumECmd.",
+                        level="WARNING",
+                    )
+                    with DuckDBManager.get_lock(self.case_id):
+                        log_processing_event(
+                            case_id=self.case_id,
+                            module_name="SrumECmd",
+                            command_executed=f"esentutl repair ({target_srudb.name})",
+                            exit_code=1,
+                            rows_ingested=0,
+                            duration_ms=0,
+                            status="SKIPPED",
+                            error_message="Dirty SRUDB.dat could not be repaired",
+                        )
+                    return {}
+            finally:
+                shutil.rmtree(tmp_fix_dir, ignore_errors=True)
+
+        if not any(out_dir.glob("*.csv")):
+            self._log(
+                f"[SrumECmd] No CSV output produced for '{target_srudb.name}' even after recovery attempt. Skipping.",
+                level="WARNING",
+            )
+            return {}
+
         return self.ingest_csv_directory("srum", out_dir)
 
     # =========================================================================
@@ -2783,6 +2940,33 @@ class EZToolRunner:
         ]
 
         self._execute_subprocess("SumECmd", cmd, timeout=None)
+        if not any(out_dir.glob("*.csv")):
+            dirty_mdbs = [p for p in target.glob("*.mdb") if self._is_ese_dirty(p)]
+            if dirty_mdbs:
+                self._log(
+                    f"[SumECmd] Detected {len(dirty_mdbs)} dirty SUM .mdb database(s); "
+                    "attempting esentutl repair on temporary copy..."
+                )
+                tmp_sum_dir = Path(tempfile.mkdtemp(prefix="wft_sum_fix_"))
+                try:
+                    repaired_any = False
+                    for mdb_p in target.glob("*.mdb"):
+                        sub_tmp = tmp_sum_dir / mdb_p.stem
+                        rep = self._prepare_repaired_ese_copy(mdb_p, sub_tmp, log_prefix="svc")
+                        if rep is not None:
+                            shutil.copy2(rep, tmp_sum_dir / mdb_p.name)
+                            repaired_any = True
+                        else:
+                            shutil.copy2(mdb_p, tmp_sum_dir / mdb_p.name)
+                    if repaired_any:
+                        out_dir = self._prepare_tool_out_dir(self.csv_out_dir / "sum")
+                        self._execute_subprocess(
+                            "SumECmd",
+                            [str(sum_exe), "-d", str(tmp_sum_dir), "--csv", str(out_dir)],
+                            timeout=None,
+                        )
+                finally:
+                    shutil.rmtree(tmp_sum_dir, ignore_errors=True)
         return self.ingest_csv_directory("sum", out_dir)
 
     # =========================================================================
