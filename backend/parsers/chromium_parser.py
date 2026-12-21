@@ -1603,6 +1603,32 @@ class ChromiumParser(BaseParser):
                 ddl = _TABLE_DDL_TEMPLATES[sub_key].format(table_name=tbl_name)
                 mapping_specs.append((b_key, sub_key, tbl_name, art_id, disp_name, ddl))
 
+        # Deduplicate all buckets in Python BEFORE acquiring the per-case DuckDB lock
+        # so concurrent parsers/EZTools never stall waiting on CPU-bound deduplication.
+        deduped_buckets: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for b_key, sub_key, _tbl_name, _art_id, _disp_name, _ddl in mapping_specs:
+            recs = buckets[b_key][sub_key]
+            if not recs:
+                continue
+            deduped: List[Dict[str, Any]] = []
+            seen_r: Set[Tuple[Tuple[str, str], ...]] = set()
+            for r in recs:
+                dedup_key = tuple(
+                    (k, str(v))
+                    for k, v in sorted(
+                        ((k, v) for k, v in r.items() if k != "source_file"),
+                        key=lambda kv: kv[0],
+                    )
+                )
+                if dedup_key not in seen_r:
+                    seen_r.add(dedup_key)
+                    if "_scope_key" in r:
+                        clean_r = {k: v for k, v in r.items() if k != "_scope_key"}
+                    else:
+                        clean_r = r
+                    deduped.append(clean_r)
+            deduped_buckets[(b_key, sub_key)] = deduped
+
         results: Dict[str, int] = {}
         with DuckDBManager.get_lock(self.case_id):
             conn = self.db_manager.get_connection(self.case_id, read_only=False)
@@ -1616,9 +1642,12 @@ class ChromiumParser(BaseParser):
                 .fetchall()
             }
 
-            for b_key, sub_key, tbl_name, art_id, disp_name, ddl in mapping_specs:
-                recs = buckets[b_key][sub_key]
-                if recs:
+        for b_key, sub_key, tbl_name, art_id, disp_name, ddl in mapping_specs:
+            deduped_recs = deduped_buckets.get((b_key, sub_key))
+            if deduped_recs:
+                with DuckDBManager.get_lock(self.case_id):
+                    conn = self.db_manager.get_connection(self.case_id, read_only=False)
+                    self.conn = conn
                     if sub_key == "session" and tbl_name in existing_tables:
                         scur = conn.cursor()
                         scur.execute(
@@ -1627,20 +1656,9 @@ class ChromiumParser(BaseParser):
                         scur.execute(
                             f'ALTER TABLE "{tbl_name}" ADD COLUMN IF NOT EXISTS "profile" VARCHAR;'
                         )
-                    deduped: List[Dict[str, Any]] = []
-                    seen_r: Set[str] = set()
-                    for r in recs:
-                        k_str = json.dumps(
-                            {k: str(v) for k, v in r.items() if k != "source_file"},
-                            sort_keys=True,
-                        )
-                        if k_str not in seen_r:
-                            seen_r.add(k_str)
-                            clean_r = {k: v for k, v in r.items() if k != "_scope_key"}
-                            deduped.append(clean_r)
                     cnt = self.insert_records(
                         table_name=tbl_name,
-                        records=deduped,
+                        records=deduped_recs,
                         schema_ddl=ddl,
                         artifact_id=art_id,
                         category="WEB RELATED",
@@ -1649,7 +1667,10 @@ class ChromiumParser(BaseParser):
                         append=False,
                     )
                     results[tbl_name] = cnt
-                elif tbl_name in existing_tables:
+            elif tbl_name in existing_tables:
+                with DuckDBManager.get_lock(self.case_id):
+                    conn = self.db_manager.get_connection(self.case_id, read_only=False)
+                    self.conn = conn
                     # Ensure stale rows from a prior run on the same case are truncated cleanly
                     cur_cnt_row = conn.cursor().execute(f'SELECT COUNT(*) FROM "{tbl_name}";').fetchone()
                     if cur_cnt_row and int(cur_cnt_row[0] or 0) > 0:
