@@ -5830,11 +5830,18 @@ class TimelineNormalizer:
                             pass
                         self._skip_per_table_clear = False
 
-                for tbl in candidate_tables:
+                total_candidates = len(candidate_tables)
+                print(f"[Normalizer] Starting normalization across {total_candidates} tables for case '{self.case_id}'...")
+                for idx_tbl, tbl in enumerate(candidate_tables, start=1):
                     t_tbl_start = time.time()
                     try:
                         t_cnt, e_cnt = self.normalize_table(tbl, _bulk_mode=True)
                         dur_ms = int((time.time() - t_tbl_start) * 1000)
+                        if dur_ms >= 2000 or idx_tbl == total_candidates or idx_tbl % 10 == 0:
+                            print(
+                                f"[Normalizer] [{idx_tbl}/{total_candidates}] {tbl}: "
+                                f"timeline={t_cnt}, entities={e_cnt} ({dur_ms}ms)"
+                            )
                         bulk_log_events.append([
                             f"Normalizer:{tbl}",
                             f"SQL Introspection & Normalization for {tbl}",
