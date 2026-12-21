@@ -1775,6 +1775,11 @@ class FileEnrichmentEngine:
                     data = b""
                     if file_size <= 4096:
                         sha256 = hashlib.sha256(header_sample).hexdigest().lower()
+                        if _hash_cache is not None:
+                            try:
+                                _hash_cache.put(file_path, sha256)
+                            except Exception:
+                                pass
                     else:
                         sha256 = self.compute_sha256(file_path)
                 elif file_size > yara_max_bytes:
@@ -1797,6 +1802,11 @@ class FileEnrichmentEngine:
                         return None
                     file_size = len(data)
                     sha256 = hashlib.sha256(data).hexdigest().lower()
+                    if _hash_cache is not None:
+                        try:
+                            _hash_cache.put(file_path, sha256)
+                        except Exception:
+                            pass
 
             yara_hit_rows: List[List[Any]] = []
             matched_rule_names: List[str] = []
